@@ -17,7 +17,7 @@
       <div class="rad" id="toppknappar" style="display:none">
         <a class="knapp sekundar liten" href="skjerm.html" target="_blank">Skjerm ute</a>
         <a class="knapp sekundar liten" href="skjerm.html?inne" target="_blank">Skjerm inne</a>
-        <a class="knapp sekundar liten" href="utskrift.html" target="_blank">Skriv ut QR-kodar</a>
+        <a class="knapp sekundar liten" href="utskrift.html" target="_blank" data-admin>Skriv ut QR-kodar</a>
         <button class="sekundar liten" onclick="loggUt()">Logg ut</button>
       </div>
     </div>
@@ -32,13 +32,24 @@
       <p id="loginFeil" class="feil"></p>
     </div>
 
+    <div class="kort" id="bordLogin" style="display:none; max-width:420px">
+      <h2>Quiz Master</h2>
+      <p>vikenesmc@gmail.com</p>
+      <form id="bordSkjema">
+        <label for="bordKode">Eingongskode frå medlemsquizen</label>
+        <input id="bordKode" type="text" autocomplete="off" spellcheck="false" required>
+        <button class="stor" type="submit">Opne quizbordet</button>
+      </form>
+      <p id="bordFeil" class="feil" role="status"></p>
+    </div>
+
     <div id="app" style="display:none">
       <div class="fanar">
         <button data-fane="deltakarar" onclick="visFane('deltakarar')">Deltakarar</button>
-        <button data-fane="postar" onclick="visFane('postar')">Postar</button>
-        <button data-fane="ruter" onclick="visFane('ruter')">Ruter</button>
+        <button data-admin data-fane="postar" onclick="visFane('postar')">Postar</button>
+        <button data-admin data-fane="ruter" onclick="visFane('ruter')">Ruter</button>
         <button data-fane="start" onclick="visFane('start')">Grupper og start</button>
-        <button data-fane="status" onclick="visFane('status')">Status</button>
+        <button data-admin data-fane="status" onclick="visFane('status')">Status</button>
       </div>
       <div id="fane"></div>
     </div>
@@ -49,7 +60,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <!-- Same innlogging som medlemssida: President/VP kjem rett inn frå medlemsappen -->
-  <script>window.AUTH_LAGER = "vmc-medlem";</script>
+  <script>window.AUTH_LAGER = new URLSearchParams(location.search).has("bord") ? "vmc-quizbord-auth" : "vmc-medlem";</script>
   <script src="felles.js"></script>
   <script>
     const MIN_PER_POST = 10;
@@ -58,24 +69,80 @@
     let oppdateringsTimer = null;
     let opneRuter = {};       // kva for ruter som er opna
 
+    const quizbord = new URLSearchParams(location.search).has("bord");
+    let bordNokkel = quizbord ? sessionStorage.getItem("vmc-quizbord") : null;
+    let fullQuiz = false;
+    let bordTimer = null;
+
+    function bordRpc(namn, args) {
+      return rpc(namn, { ...args, p_key: bordNokkel });
+    }
+
+    document.getElementById("bordSkjema").addEventListener("submit", async e => {
+      e.preventDefault();
+      const felt = document.getElementById("bordKode");
+      const knapp = e.submitter;
+      knapp.disabled = true;
+      try {
+        bordNokkel = await rpc("quiz_desk_redeem", { p_code: felt.value });
+        sessionStorage.setItem("vmc-quizbord", bordNokkel);
+        felt.value = "";
+        await sjekkInnlogging();
+      } catch {
+        document.getElementById("bordFeil").textContent = "Koden er ugyldig, brukt eller gått ut. Lag ein ny kode frå medlemsquizen.";
+      } finally {
+        knapp.disabled = false;
+      }
+    });
+
     // ---------------- Innlogging ----------------
     async function sjekkInnlogging() {
       const { data } = await db.auth.getSession();
-      if (!data.session) return visLogin();
-      const erAdmin = await rpc("is_admin");
-      if (!erAdmin) {
-        // Ikkje logg ut: då ville medlemmen òg blitt logga ut av medlemsappen
-        return visLogin("Du er logga inn, men har ikkje tilgang til quiz-admin. Be President om tilgang, eller logg inn med admin-kontoen under.");
+      if (quizbord && !bordNokkel) return visLogin();
+      if (!quizbord && !data.session) return visLogin();
+      const rolle = await bordRpc("quiz_role");
+      if (!rolle) {
+        if (quizbord) {
+          bordNokkel = null;
+          sessionStorage.removeItem("vmc-quizbord");
+        }
+        return visLogin(quizbord ? "Tilgangen er gått ut. Bruk ein ny kode."
+          : "Denne kontoen har ikkje tilgang til quizstyring.");
       }
+      fullQuiz = rolle === "admin";
       document.getElementById("login").style.display = "none";
+      document.getElementById("bordLogin").style.display = "none";
       document.getElementById("app").style.display = "block";
       document.getElementById("toppknappar").style.display = "flex";
+      document.querySelectorAll("[data-admin]").forEach(el => { el.style.display = fullQuiz ? "" : "none"; });
+      document.querySelector("h1").textContent = fullQuiz ? "MC Quiz Admin" : "Quiz Master";
       await lastAlt();
       visFane(aktivFane);
+      if (quizbord && !bordTimer) bordTimer = setInterval(async () => {
+        const nokkel = bordNokkel;
+        try {
+          if (!(await bordRpc("quiz_role")) && bordNokkel === nokkel) {
+            bordNokkel = null;
+            sessionStorage.removeItem("vmc-quizbord");
+            visLogin("Tilgangen er gått ut. Bruk ein ny kode.");
+          }
+        } catch { /* Prøv igjen ved neste sjekk. */ }
+      }, 60000);
     }
 
     function visLogin(feil) {
-      document.getElementById("login").style.display = "block";
+      clearInterval(bordTimer);
+      bordTimer = null;
+      clearInterval(oppdateringsTimer);
+      D = {};
+      fullQuiz = false;
+      aktivFane = "deltakarar";
+      document.getElementById("fane").innerHTML = "";
+      clearInterval(modalTimer);
+      document.getElementById("modal").innerHTML = "";
+      document.getElementById("login").style.display = quizbord ? "none" : "block";
+      document.getElementById("bordLogin").style.display = quizbord ? "block" : "none";
+      document.getElementById("bordFeil").textContent = feil || "";
       document.getElementById("app").style.display = "none";
       document.getElementById("toppknappar").style.display = "none";
       document.getElementById("loginFeil").textContent = feil || "";
@@ -91,7 +158,17 @@
     }
 
     async function loggUt() {
-      await db.auth.signOut();
+      if (quizbord) {
+        try {
+          if (bordNokkel) await rpc("quiz_desk_sign_out", { p_key: bordNokkel });
+        } catch {
+          alert("Fekk ikkje avslutta økta på serveren. Denne fana blir likevel logga ut.");
+        }
+        bordNokkel = null;
+        sessionStorage.removeItem("vmc-quizbord");
+      } else {
+        await db.auth.signOut();
+      }
       visLogin();
     }
 
@@ -103,6 +180,11 @@
     }
 
     async function lastAlt() {
+      if (!fullQuiz) {
+        D = await bordRpc("quiz_desk_data");
+        if (!D) throw new Error("Fann ikkje eit aktivt quizarrangement.");
+        return;
+      }
       const eventId = await rpc("current_event_id");
       const [ev, deltakarar, grupper, postar, sporsmal, ruter, ruteStopp, svar, besok] = await Promise.all([
         sporring(db.from("events").select("*").eq("id", eventId).single()),
@@ -134,59 +216,8 @@
     }
 
     // ---------------- Faner ----------------
-    // PIN før Postar (fasit), Ruter og «Slett gruppene og start på nytt», så
-    // ingen kan titte eller rote til noko ved betalingsbordet.
-    // Fanene låser seg igjen når ein går til ei anna fane. Berre hash av PIN-en ligg i koden.
-    const PIN_HASH = "9f6406e2585f1e104cfa1740e79265f2ee9d6829d31f6e4b1be163ebcbdfe9b6";       // hovud-PIN
-    const PIN_SLETT_HASH = "14624ef1af4f3365a5da43bda4dd884ef7f88d394743e74eea9ed1c9529a2e72"; // slett enkeltperson
-    const LAASTE_FANER = { postar: "Postar og fasit", ruter: "Ruter" };
-    let openFane = null;      // fana som er låst opp no
-    let etterPin = null;      // kva som skal skje når PIN er rett
-    let pinHash = PIN_HASH;   // kva PIN som gjeld for skjemaet som står oppe
-    let slettOpen = false;    // sletting av enkeltpersonar er låst opp (til ein byter fane)
-
-    async function sjekkPin() {
-      const felt = document.getElementById("pinFelt");
-      const data = new TextEncoder().encode("vikenesmc:" + felt.value.trim());
-      const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))]
-        .map(b => b.toString(16).padStart(2, "0")).join("");
-      if (hash === pinHash) {
-        const handling = etterPin;
-        etterPin = null;
-        handling();
-      } else {
-        felt.value = "";
-        document.getElementById("pinFeil").textContent = "Feil PIN";
-      }
-    }
-
-    function visPin(tittel, tekst, handling, avbrytFane, hash) {
-      etterPin = handling;
-      pinHash = hash || PIN_HASH;
-      clearInterval(oppdateringsTimer);
-      document.getElementById("fane").innerHTML = `
-        <div class="kort" style="max-width:320px; margin:30px auto; text-align:center">
-          <p class="stor-tekst">🔒 ${esc(tittel)}</p>
-          <p class="dempa">${esc(tekst)}</p>
-          <input id="pinFelt" type="password" inputmode="numeric" autocomplete="off" maxlength="8"
-                 style="font-size:28px; text-align:center; letter-spacing:8px"
-                 onkeydown="if (event.key === 'Enter') sjekkPin()">
-          <p id="pinFeil" class="feil"></p>
-          <button class="stor" onclick="sjekkPin()">Opne</button>
-          ${avbrytFane ? `<button class="stor sekundar" onclick="visFane('${avbrytFane}')">Avbryt</button>` : ""}
-        </div>`;
-      document.getElementById("pinFelt").focus();
-    }
-
     function visFane(namn, behaldScroll) {
-      if (namn !== openFane) openFane = null;
-      if (namn !== "deltakarar") slettOpen = false;
-      if (LAASTE_FANER[namn] && openFane !== namn) {
-        aktivFane = namn;
-        document.querySelectorAll(".fanar button").forEach(b => b.classList.toggle("aktiv", b.dataset.fane === namn));
-        visPin(LAASTE_FANER[namn], "Skriv PIN for å opne.", () => { openFane = namn; visFane(namn); });
-        return;
-      }
+      if (!fullQuiz && !["deltakarar", "start"].includes(namn)) return;
       aktivFane = namn;
       document.querySelectorAll(".fanar button").forEach(b => b.classList.toggle("aktiv", b.dataset.fane === namn));
       clearInterval(oppdateringsTimer);
@@ -225,7 +256,7 @@
         <div class="kort">
           <b>${D.deltakarar.length}</b> påmelde · <b class="ok">${betalte}</b> betalt
           <button class="sekundar liten" style="margin-left:10px" onclick="oppdater()">Oppdater</button>
-          ${D.deltakarar.length ? `<button class="fare liten" style="margin-left:10px" onclick="slettAlle()">Slett alle påmelde</button>` : ""}
+          ${fullQuiz && D.deltakarar.length ? `<button class="fare liten" style="margin-left:10px" onclick="slettAlle()">Slett alle påmelde</button>` : ""}
         </div>
 
         <div class="kort">
@@ -248,7 +279,7 @@
                   ? `<span class="ok">✓</span> <button class="sekundar liten" onclick="settBetalt(${p.id}, false)">Angre</button>`
                   : `<button class="liten" onclick="settBetalt(${p.id}, true)">Merk betalt</button>`}</td>
                 ${D.grupper.length ? `<td>${gruppeValg(p)}</td>` : ""}
-                <td><button class="fare liten" onclick="slettDeltakar(${p.id})">Slett</button></td>
+                <td>${fullQuiz ? `<button class="fare liten" onclick="slettDeltakar(${p.id})">Slett</button>` : ""}</td>
               </tr>`).join("")}
           </table>
         </div>`;
@@ -273,39 +304,35 @@
       if (sameTlf) return alert(`Telefonnummeret er alt påmeldt (${sameTlf.name}).`);
       const sameNamn = D.deltakarar.find(p => p.name.trim().toLowerCase() === namn.toLowerCase());
       if (sameNamn && !confirm(`Det er alt nokon som heiter «${sameNamn.name}». Er det ein annan person?`)) return;
-      if (await lagreDb(db.from("participants").insert({ name: namn, phone: tlf, event_id: D.eventId, paid: false }))) oppdater();
+      await lagreQuizbord("quiz_desk_register", { p_name: namn, p_phone: tlf });
+    }
+
+    async function lagreQuizbord(namn, args) {
+      try {
+        await bordRpc(namn, args);
+        await oppdater();
+      } catch (e) {
+        alert(e.message === "change_group_leader_first" ? "Vel ein ny gruppeleiar før du flyttar leiaren." : e.message);
+      }
     }
 
     async function settBetalt(id, verdi) {
-      if (await lagreDb(db.from("participants").update({ paid: verdi }).eq("id", id))) oppdater();
+      await lagreQuizbord("quiz_desk_paid", { p_id: id, p_paid: verdi });
     }
 
     async function flyttDeltakar(id, gruppeId) {
-      if (await lagreDb(db.from("participants").update({ group_id: gruppeId ? Number(gruppeId) : null }).eq("id", id))) oppdater();
+      await lagreQuizbord("quiz_desk_move", { p_id: id, p_group: gruppeId ? Number(gruppeId) : null });
     }
 
-    // Slett éin person: PIN 1340 første gong (gjeld til ein byter fane)
-    function slettDeltakar(id) {
-      if (!slettOpen) {
-        return visPin("Slett deltakar", "Skriv PIN for å slette påmelde.",
-                      () => { slettOpen = true; visFane("deltakarar"); slettDeltakarUtfor(id); }, "deltakarar", PIN_SLETT_HASH);
-      }
-      slettDeltakarUtfor(id);
-    }
-
-    async function slettDeltakarUtfor(id) {
+    async function slettDeltakar(id) {
+      if (!fullQuiz) return;
       const p = D.deltakarar.find(x => x.id === id);
       if (!confirm("Slette " + (p ? p.name : "deltakaren") + "?")) return;
       if (await lagreDb(db.from("participants").delete().eq("id", id))) oppdater();
     }
 
-    // Slett alle påmelde (og gruppene): hovud-PIN
-    function slettAlle() {
-      visPin("Slett alle påmelde", "Skriv PIN for å slette alle påmelde.",
-             () => { visFane("deltakarar"); slettAlleUtfor(); }, "deltakarar");
-    }
-
-    async function slettAlleUtfor() {
+    async function slettAlle() {
+      if (!fullQuiz) return;
       if (!confirm(`Alle ${D.deltakarar.length} påmelde blir sletta${D.grupper.length ? `, og alle ${D.grupper.length} gruppene med svar og poeng` : ""}.\nPostar, spørsmål og ruter blir verande.\n\nDette kan ikkje angrast. Halde fram?`)) return;
       try {
         const r = await rpc("delete_all_participants");
@@ -553,7 +580,6 @@
 
     function faneStart() {
       const betalte = D.deltakarar.filter(p => p.paid).length;
-      const iGang = D.grupper.some(g => g.leader_token || g.finished_at) || D.svar.some(s => D.grupper.some(g => g.id === s.group_id));
       const aktivRute = D.ruter.find(r => r.id === D.ev.active_route_id);
       const utanGruppe = D.deltakarar.filter(p => p.paid && !p.group_id);
       const ikkjeBetalt = D.deltakarar.filter(p => !p.paid);
@@ -581,7 +607,7 @@
             (òg dei som er nr. 6–7 i ei gruppe). 1–2 til overs går i den minste gruppa. Over 5 berre når maks 13 grupper / 2 timar er nådd.</p>
         </div>` : ""}
 
-        ${D.grupper.length ? `
+        ${fullQuiz && D.grupper.length ? `
         <div class="kort">
           <b>Nullstill løpet</b>
           <p class="dempa" style="margin:6px 0 0">Brukast etter ein prøvetur, eller om ruta er endra medan grupper var ute. Deltakarane og postane blir verande.</p>
@@ -596,7 +622,7 @@
           const medlem = D.deltakarar.filter(p => p.group_id === g.id);
           const leiar = D.deltakarar.find(p => p.id === g.leader_participant_id);
           let leiarStatus;
-          if (g.leader_token) leiarStatus = `<span class="merke gronn">Leiar kopla: ${esc(leiar ? leiar.name : "?")}</span>`;
+          if (g.leader_linked || g.leader_token) leiarStatus = `<span class="merke gronn">Leiar kopla: ${esc(leiar ? leiar.name : "?")}</span>`;
           else if (g.bind_token) leiarStatus = `<span class="merke gul">Ventar på at ${esc(leiar ? leiar.name : "leiaren")} skannar</span>`;
           else leiarStatus = `<span class="merke">Ingen leiar enno</span>`;
           return `
@@ -610,7 +636,7 @@
                 <select id="leiar_${g.id}" style="flex:1; min-width:180px">
                   ${medlem.map(p => `<option value="${p.id}" ${p.id === g.leader_participant_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
                 </select>
-                <button onclick="velLeiar(${g.id})" ${medlem.length ? "" : "disabled"}>${g.leader_token ? "Byt leiar / ny mobil" : "Vel leiar og vis QR"}</button>
+                <button onclick="velLeiar(${g.id})" ${medlem.length ? "" : "disabled"}>${(g.leader_linked || g.leader_token) ? "Byt leiar / ny mobil" : "Vel leiar og vis QR"}</button>
                 ${g.bind_token ? `<button class="sekundar" onclick="visKoplingsQR(${g.id})">Vis QR igjen</button>` : ""}
               </div>
             </div>`;
@@ -621,7 +647,7 @@
       const verdi = document.getElementById("forsteStart").value;
       if (!verdi) return alert("Vel tidspunkt for første start.");
       try {
-        const r = await rpc("distribute_groups", { p_first_start: new Date(verdi).toISOString() });
+        const r = await bordRpc("quiz_desk_distribute", { p_first_start: new Date(verdi).toISOString() });
         await oppdater();
         alert(`${r.participants} deltakarar fordelte i ${r.groups} grupper.`);
       } catch (e) {
@@ -631,7 +657,7 @@
 
     async function leggTilSeine() {
       try {
-        const r = await rpc("add_late_participants");
+        const r = await bordRpc("quiz_desk_add_late");
         await oppdater();
         let tekst = `${r.placed} lagt til i grupper.`;
         if (r.new_groups) tekst += ` ${r.new_groups} ny gruppe laga – vel leiar for henne.`;
@@ -643,15 +669,8 @@
       }
     }
 
-    // Begge nullstillingane krev PIN (slettar svar og poeng)
-    function nullstill(slettGrupper) {
-      visPin(slettGrupper ? "Slett gruppene" : "Nullstill framdrift",
-             slettGrupper ? "Skriv PIN for å slette gruppene og starte på nytt."
-                          : "Skriv PIN for å slette alle svar og poeng.",
-             () => { visFane("start"); nullstillUtfor(slettGrupper); }, "start");
-    }
-
-    async function nullstillUtfor(slettGrupper) {
+    async function nullstill(slettGrupper) {
+      if (!fullQuiz) return;
       const tekst = slettGrupper
         ? "Alle svar, poeng og leiarar blir sletta, og gruppene blir fjerna. Deltakarane blir verande, og du kan fordele grupper på nytt.\n\nDette kan ikkje angrast. Halde fram?"
         : "Alle svar, poeng, mål og leiarkoplingar blir sletta. Gruppene og medlemmene blir verande, men alle leiarar må koplast på nytt.\n\nDette kan ikkje angrast. Halde fram?";
@@ -665,25 +684,18 @@
       }
     }
 
-    function nyKode() {
-      const a = new Uint8Array(16);
-      crypto.getRandomValues(a);
-      return Array.from(a, b => b.toString(16).padStart(2, "0")).join("");
-    }
-
     async function velLeiar(gruppeId) {
       const pid = Number(document.getElementById("leiar_" + gruppeId).value);
       const g = D.grupper.find(x => x.id === gruppeId);
-      if (g.leader_token && !confirm("Den gamle leiarmobilen sluttar å virke. Halde fram?")) return;
-      const ok = await lagreDb(db.from("groups").update({
-        leader_participant_id: pid,
-        bind_token: nyKode(),
-        leader_token: null,
-      }).eq("id", gruppeId));
-      if (!ok) return;
-      await lastAlt();
-      visFane("start", true);
-      visKoplingsQR(gruppeId);
+      if ((g.leader_linked || g.leader_token) && !confirm("Den gamle leiarmobilen sluttar å virke. Halde fram?")) return;
+      try {
+        await bordRpc("quiz_desk_leader", { p_group: gruppeId, p_participant: pid });
+        await lastAlt();
+        visFane("start", true);
+        visKoplingsQR(gruppeId);
+      } catch (e) {
+        alert(e.message);
+      }
     }
 
     let modalTimer = null;
@@ -706,8 +718,8 @@
 
       clearInterval(modalTimer);
       modalTimer = setInterval(async () => {
-        const { data } = await db.from("groups").select("leader_token,bind_token").eq("id", gruppeId).single();
-        if (data && data.leader_token && !data.bind_token) {
+        const linked = await bordRpc("quiz_desk_leader_linked", { p_group: gruppeId }).catch(() => false);
+        if (linked && document.getElementById("koplingStatus")) {
           clearInterval(modalTimer);
           document.getElementById("koplingStatus").innerHTML = `<span class="ok stor-tekst">Kopla! ✓</span>`;
           setTimeout(() => { lukkModal(); }, 1500);

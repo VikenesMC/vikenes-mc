@@ -1690,7 +1690,6 @@
 
     // President: tilgangsregister – kven slepp inn kvar
     const OMRADE = [
-      ["quiz_admin", "Quiz-admin"],
       ["medlemsregister", "Medlemsregister"],
       ["nyheiter", "Nyheiter og gjestebok"],
       ["arkiv", "Arkiv (laste opp)"],
@@ -1927,13 +1926,30 @@
       document.getElementById("fane").innerHTML = `
         <div class="kort">
           <h2 style="margin-top:0">MC Quiz</h2>
-          <p class="dempa" style="margin-top:0">Sidene opnar i ny fane. Admin krev eiga quiz-innlogging og PIN.</p>
-          ${knapp("admin.html", "🛠️", "Quiz-admin", "Deltakarar, betaling, grupper, postar, ruter og start")}
+          ${knapp("admin.html", "🛠️", ["President", "Vice President"].includes(meg.role) ? "Quiz-admin" : "Quizbord", "Deltakarar, betaling, grupper og start")}
+          <button type="button" style="margin-top:10px" onclick="lagQuizKode(this)">Lag kode til quiz-PC</button>
+          <p id="quiz-kode" role="status" hidden></p>
+          <a href="admin.html?bord" target="_blank" rel="noopener">Innlogging for eigen quiz-PC</a>
           ${knapp("skjerm.html", "📺", "Skjerm ute", "Klokke, neste gruppe ut og poengtavle")}
           ${knapp("skjerm.html?inne", "🖥️", "Skjerm inne", "Alle gruppene med starttid og status")}
-          ${knapp("utskrift.html", "🖨️", "Skriv ut QR-kodar", "QR-ark til postane og målet")}
+          ${["President", "Vice President"].includes(meg.role) ? knapp("utskrift.html", "🖨️", "Skriv ut QR-kodar", "QR-ark til postane og målet") : ""}
           ${knapp("quiz.html", "📝", "Påmelding", "Sida deltakarane melder seg på")}
         </div>`;
+    }
+
+    async function lagQuizKode(knapp) {
+      const svar = document.getElementById("quiz-kode");
+      knapp.disabled = true;
+      svar.hidden = false;
+      svar.textContent = "Lagar kode …";
+      try {
+        const kode = await rpc("quiz_desk_create_code");
+        svar.textContent = `Eingongskode: ${kode.match(/.{4}/g).join("-")} · Gyldig i 10 minutt.`;
+      } catch {
+        svar.textContent = "Klarte ikkje å lage kode. Prøv igjen.";
+      } finally {
+        knapp.disabled = false;
+      }
     }
 
     // ---------------- Kalender ----------------
