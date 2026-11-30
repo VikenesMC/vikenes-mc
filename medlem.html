@@ -850,6 +850,59 @@
         `<option value="${esc(r)}" ${r === valt ? "selected" : ""}>${esc(r)}</option>`).join("")}</select>`;
     }
 
+    function medlemsinfoHtml(m) {
+      const felt = [
+        ["p_vest", "Vest", m.vest_received],
+        ["p_patch", "Patch", m.patch_received],
+        ["p_key1", "Nøkkel 1", m.key1_received],
+        ["p_key2", "Nøkkel 2", m.key2_received],
+      ];
+      const tekst = v => v === true ? "Ja" : v === false ? "Nei" : "Ikkje registrert";
+      return `<div class="info" style="margin-top:6px">
+        <div><b>Ansvarsområde</b> · ${esc(m.responsibilities || "Ikkje registrert")}</div>
+        ${felt.map(([, namn, v]) => `<div><b>${namn}</b> · ${tekst(v)}</div>`).join("")}
+        ${["President", "Vice President"].includes(meg.role) ? `<details style="margin-top:8px">
+          <summary>Endre ansvarsområde og utstyr</summary>
+          <form onsubmit="lagreMedlemsinfo(event, '${m.id}')">
+            <label>Ansvarsområde
+              <input name="p_responsibilities" maxlength="300" value="${esc(m.responsibilities || "")}">
+            </label>
+            <div class="rad">
+              ${felt.map(([id, namn, v]) => `<label>${namn}
+                <select name="${id}">
+                  ${[null, true, false].map(val => `<option value="${val ?? ""}" ${(v ?? null) === val ? "selected" : ""}>${tekst(val)}</option>`).join("")}
+                </select>
+              </label>`).join("")}
+            </div>
+            <button type="submit" class="liten" style="margin-top:8px">Lagre</button>
+            <p role="status" class="feil" data-medlemsinfo-status></p>
+          </form>
+        </details>` : ""}
+      </div>`;
+    }
+
+    async function lagreMedlemsinfo(event, id) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const knapp = event.submitter;
+      const status = form.querySelector("[data-medlemsinfo-status]");
+      const data = new FormData(form);
+      const val = namn => data.get(namn) === "" ? null : data.get(namn) === "true";
+      knapp.disabled = true;
+      status.textContent = "";
+      try {
+        await rpc("member_details_save", {
+          p_id: id, p_responsibilities: data.get("p_responsibilities"),
+          p_vest: val("p_vest"), p_patch: val("p_patch"), p_key1: val("p_key1"), p_key2: val("p_key2"),
+        });
+        if (aktivFane === "medlemmer") await visFane("medlemmer");
+      } catch {
+        status.textContent = "Klarte ikkje å lagre medlemsinfo. Prøv igjen.";
+      } finally {
+        knapp.disabled = false;
+      }
+    }
+
     function medlemRad(m) {
       const megSjolv = m.id === meg.id;
       let knappar = "";
@@ -871,6 +924,7 @@
           m.change.kind === "remove" ? "slette" : "ny tittel " + esc(m.change.new_role)}</span>` : ""}</div>
         <div class="info">${m.phone ? `<a href="tel:${esc(m.phone)}">${esc(visTlf(m.phone))}</a>` : ""}
           ${m.email ? " · " + esc(m.email) : ""}</div>
+        ${m.status === "approved" ? medlemsinfoHtml(m) : ""}
         ${knappar}
       </div>`;
     }
