@@ -3,6 +3,7 @@
 //
 // action "key"  → gir den offentlege VAPID-nøkkelen (lagar nøklane første gong)
 // action "send" → sender varsel om melding <message_id> til alle andre medlemmer
+// action "diskusjon" → sender varsel om ein ny kommentar på eit arrangement
 // action "test" → sender eit testvarsel til den som spør (eigne einingar)
 // action "styre" → varsel til styret om nytt forslag <change_id> i medlemsregisteret
 // action "sak"   → varsel til styret om ny hastesak <case_id>
@@ -86,9 +87,13 @@ Deno.serve(async (req) => {
         .select("endpoint, p256dh, auth, member_id").eq("member_id", user!.id);
       mottakarar = data ?? [];
       innhald = { title: "Vikenes MC", body: "Varsel verkar! 🏍️", url: "medlem.html", tag: "test" };
-    } else if (inn.action === "send") {
-      const { data: melding } = await db.from("chat_messages")
-        .select("id, author_id, body, created_at").eq("id", Number(inn.message_id)).maybeSingle();
+    } else if (inn.action === "send" || inn.action === "diskusjon") {
+      const diskusjon = inn.action === "diskusjon";
+      const { data: melding } = diskusjon
+        ? await db.from("event_comments").select("id, author_id, body, created_at, event_id")
+          .eq("id", Number(inn.comment_id)).maybeSingle()
+        : await db.from("chat_messages").select("id, author_id, body, created_at")
+          .eq("id", Number(inn.message_id)).maybeSingle();
       if (!melding || melding.author_id !== user!.id) return svar({ error: "not_found" }, 404);
       if (Date.now() - new Date(melding.created_at).getTime() > 5 * 60 * 1000) {
         return svar({ error: "too_old" }, 400);
@@ -100,6 +105,19 @@ Deno.serve(async (req) => {
       mottakarar = (data ?? []).filter((s) => ok.has(s.member_id));
       const tekst = melding.body.length > 180 ? melding.body.slice(0, 180) + " …" : melding.body;
       innhald = { title: meg!.name, body: tekst, url: "medlem.html", tag: "chat" };
+      if (diskusjon && "event_id" in melding) {
+        const eventId = melding.event_id;
+        const { data: event } = await db.from("cal_events").select("title").eq("id", eventId).maybeSingle();
+        if (!event) return svar({ error: "not_found" }, 404);
+        const { data: claimed, error } = await db.from("event_comments").update({ push_claimed: true })
+          .eq("id", melding.id).eq("push_claimed", false).select("id").maybeSingle();
+        if (error) throw error;
+        if (!claimed) return svar({ sendt: 0 });
+        innhald = {
+          title: `Diskusjon: ${event.title}`, body: `${meg!.name}: ${tekst}`,
+          url: `medlem.html?diskusjon=${eventId}`, tag: `diskusjon-${eventId}`,
+        };
+      }
     } else if (inn.action === "styre") {
       // Nytt forslag i medlemsregisteret → varsel til styret (ikkje den som foreslo / den det gjeld)
       const { data: f } = await db.from("member_changes")

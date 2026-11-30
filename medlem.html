@@ -149,6 +149,8 @@
     table.tilgang td:first-child { text-align: left; min-width: 110px; }
     table.tilgang input[type=checkbox] { width: 22px; height: 22px; margin: 0; accent-color: var(--oransje); }
     .treff-diskusjon { width: min(560px, calc(100% - 32px)); max-height: 85dvh; box-sizing: border-box; color: inherit; background: var(--kort); border: 1px solid var(--dempa); border-radius: 12px; padding: 16px; }
+    .diskusjon-ny { display: inline-block; margin-left: 5px; padding: 2px 6px; border-radius: 9px; background: var(--oransje); color: #000; font-size: 12px; font-weight: bold; }
+    .diskusjon-ny[hidden] { display: none; }
     .treff-diskusjon::backdrop { background: #000a; }
     .treff-diskusjon h2 { margin: 0; flex: 1; }
     .treff-diskusjon article { border-bottom: 1px solid var(--dempa); padding: 8px 0; }
@@ -382,7 +384,18 @@
                                <button data-fane="gjestebok" onclick="visFane('gjestebok')">Gjestebok<span id="g-tal"></span></button>` : ""}
         </div>
         <div id="fane"></div>`);
-      visFane(aktivFane);
+      const diskusjon = new URL(location.href).searchParams.get("diskusjon");
+      if (/^[1-9]\d*$/.test(diskusjon || "")) {
+        const url = new URL(location.href);
+        url.searchParams.delete("diskusjon");
+        history.replaceState(history.state, "", url);
+        opneVarslaDiskusjon(Number(diskusjon));
+      } else {
+        visFane(aktivFane);
+      }
+      if (!window._diskusjonTimer) window._diskusjonTimer = setInterval(() => {
+        if (!document.hidden && meg?.status === "approved") oppdaterDiskusjonsmerke();
+      }, 15000);
       oppdaterKorg();
       if (!window._korgTimer) window._korgTimer = setInterval(() => { if (!document.hidden) oppdaterKorg(); }, 60000);
       if (meg.news_writer) oppdaterGjestetal();
@@ -637,7 +650,11 @@
 
     // Opna frå eit varsel medan sida alt er open → gå til chatten
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.addEventListener("message", e => { if (e.data === "opne-chat" && meg && meg.status === "approved") visFane("chat"); });
+      navigator.serviceWorker.addEventListener("message", e => {
+        if (meg?.status !== "approved") return;
+        if (e.data === "opne-chat") visFane("chat");
+        if (Number.isSafeInteger(e.data?.diskusjon) && e.data.diskusjon > 0) opneVarslaDiskusjon(e.data.diskusjon);
+      });
     }
     document.addEventListener("visibilitychange", () => { if (!document.hidden && aktivFane === "chat" && chat.timer) hentChat(false); });
 
@@ -1988,7 +2005,7 @@
           ${komande.events.map(e => `<div class="komande" onclick="gaaTilDag('${e.dato < idagIso ? idagIso : e.dato}')">
               <div class="kdato">${datoKort(e.dato).slice(0, 5)}<span>${e.dato.slice(0, 4)}</span></div>
               <div style="flex:1; min-width:0">
-                <b>${esc(e.title)}</b>
+                <b>${esc(e.title)}</b>${diskusjonsmerke(e.id)}
                 <div class="smaa">${e.tid ? "kl. " + esc(e.tid) : ""}${e.tid && (e.place || e.arranger) ? " · " : ""}${e.place ? "📍 " + esc(e.place) : esc(e.arranger || "")}</div>
               </div>
               <div class="smaa" style="white-space:nowrap">${e.ja.length ? "👍 " + e.ja.length : ""}</div>
@@ -2010,6 +2027,7 @@
                 <button class="fare liten" style="margin-top:8px" onclick="slettFravaer(${a.id})">Slett</button>
               </div></div>`).join("") || '<p class="dempa" style="margin:0">Du har ikkje lagt inn noko fråvær framover.</p>'}
         </div>`;
+      oppdaterDiskusjonsmerke();
       if (kalSkjema) document.getElementById("kalskjema")?.scrollIntoView({ behavior: "smooth", block: "center" });
     }
 
@@ -2047,11 +2065,34 @@
       return `<div class="jane">
         <button class="${e.mitt === true ? "vald-ja" : ""}" onclick="svarTreff(${e.id}, ${e.mitt === true ? "null" : "true"}, '${kjelde}')">👍 Ja${e.ja.length ? " (" + e.ja.length + ")" : ""}</button>
         <button class="${e.mitt === false ? "vald-nei" : ""}" onclick="svarTreff(${e.id}, ${e.mitt === false ? "null" : "false"}, '${kjelde}')">👎 Nei${e.nei.length ? " (" + e.nei.length + ")" : ""}</button>
-        <button type="button" class="sekundar" onclick="opneTreffDiskusjon(${e.id})">Diskusjon</button>
+        <button type="button" class="sekundar" onclick="opneTreffDiskusjon(${e.id})">Diskusjon${diskusjonsmerke(e.id)}</button>
       </div>`;
     }
 
+    function diskusjonsmerke(id) {
+      return `<span class="diskusjon-ny" data-diskusjon-merke="${id}" hidden>Ny kommentar</span>`;
+    }
+
+    let diskusjonSjekk = 0;
+    async function oppdaterDiskusjonsmerke() {
+      const merke = [...document.querySelectorAll("[data-diskusjon-merke]")];
+      if (!merke.length) return;
+      const ids = [...new Set(merke.map(m => Number(m.dataset.diskusjonMerke)))];
+      const sjekk = ++diskusjonSjekk;
+      try {
+        const uleste = new Set(await rpc("event_discussion_unread", { p_ids: ids }));
+        if (sjekk !== diskusjonSjekk) return;
+        merke.forEach(m => { m.hidden = !uleste.has(Number(m.dataset.diskusjonMerke)); });
+      } catch { /* Kalenderen kan framleis brukast. */ }
+    }
+
+    function opneVarslaDiskusjon(id) {
+      visFane("kalender");
+      opneTreffDiskusjon(id);
+    }
+
     function opneTreffDiskusjon(id) {
+      document.querySelector("dialog.treff-diskusjon[open]")?.close();
       const dialog = document.createElement("dialog");
       dialog.className = "treff-diskusjon";
       dialog.setAttribute("aria-labelledby", "diskusjon-tittel");
@@ -2090,6 +2131,7 @@
           const kommentarar = data.comments.slice(0, 50);
           eldste = kommentarar.at(-1)?.id ?? eldste;
           eldre.hidden = data.comments.length <= 50;
+          const nyaste = kommentarar[0]?.id;
           const html = kommentarar.reverse().map(k => `<article>
             <div class="smaa"><b>${esc(k.author_name)}</b> · ${esc(new Date(k.created_at).toLocaleString("nb-NO"))}</div>
             <p>${esc(k.body)}</p>
@@ -2098,6 +2140,10 @@
           else innlegg.innerHTML = html;
           status.textContent = kommentarar.length ? "" : "Ingen innlegg enno.";
           send.disabled = false;
+          if (!forrige && nyaste) {
+            rpc("event_discussion_seen", { p_id: id, p_comment_id: nyaste })
+              .then(oppdaterDiskusjonsmerke).catch(() => {});
+          }
         } catch {
           status.textContent = "Klarte ikkje å laste diskusjonen. Prøv å opne han på nytt.";
         } finally {
@@ -2114,7 +2160,8 @@
         if (!tekst || send.disabled || eldre.disabled) return;
         send.disabled = felt.disabled = eldre.disabled = true;
         try {
-          await rpc("event_comment_send", { p_id: id, p_body: tekst });
+          const kommentar = await rpc("event_comment_post", { p_id: id, p_body: tekst });
+          db.functions.invoke("chat-push", { body: { action: "diskusjon", comment_id: kommentar } }).catch(() => {});
           felt.value = "";
           if (dialog.open) await last();
         } catch {

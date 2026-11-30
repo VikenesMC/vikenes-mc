@@ -18,11 +18,12 @@ self.addEventListener("push", (e) => {
 
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  const url = new URL((e.notification.data && e.notification.data.url) || "medlem.html", self.registration.scope).href;
+  const url = new URL((e.notification.data && e.notification.data.url) || "medlem.html", self.registration.scope);
+  const diskusjon = Number(url.searchParams.get("diskusjon"));
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((liste) => {
     for (const c of liste) {
-      if (c.url.includes("medlem.html")) { c.postMessage("opne-chat"); return c.focus(); }
+      if (c.url.includes("medlem.html")) { c.postMessage(diskusjon ? { diskusjon } : "opne-chat"); return c.focus(); }
     }
-    return self.clients.openWindow(url);
+    return self.clients.openWindow(url.href);
   }));
 });
