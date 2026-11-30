@@ -963,6 +963,7 @@
               : !v.can_vote ? `<p class="dempa" style="margin:10px 0 0">Prospect og Hangaround har ikkje røysterett.</p>` : `<div class="jane">
               <button onclick="roeyst(${v.id}, true)">👍 Ja</button>
               <button onclick="roeyst(${v.id}, false)">👎 Nei</button></div>`}
+            <button type="button" class="sekundar liten" style="margin-top:10px" onclick="opneSakDiskusjon('forslag', ${v.id})">Diskusjon</button>
             ${v.can_close ? `<button class="sekundar liten" style="margin-top:10px" onclick="stengAvstemming(${v.id})">🔒 Steng og vis resultat</button>` : ""}
           </div>`).join("") || '<p class="dempa">Ingen opne avstemmingar no.</p>'}
           <p class="dempa" style="font-size:13px; margin-bottom:0">Avstemminga blir stengd av seg sjølv når alle med røysterett har røysta.</p>
@@ -977,6 +978,7 @@
             </div>
             ${v.info ? `<p class="dempa" style="white-space:pre-line; margin:4px 0">${esc(v.info)}</p>` : ""}
             <div class="smaa">👍 ${v.yes} (${pst(v.yes, v.yes + v.no)} %) · 👎 ${v.no} · krav ${esc(kravTekst(v))} · avgjort ${datoKort(v.closed_at)} · foreslått av ${esc(v.created_name || "–")}</div>
+            <button type="button" class="sekundar liten" style="margin-top:6px" onclick="opneSakDiskusjon('forslag', ${v.id})">Diskusjon</button>
             ${v.passed ? `<div class="smaa" style="margin-top:4px">${v.done_at ? `✔ Gjennomført ${datoKort(v.done_at)}${v.done_by_name ? " (merkt av " + esc(v.done_by_name) + ")" : ""}` : "⏳ Ikkje gjennomført enno"}</div>
               ${v.can_close ? `<button class="sekundar liten" style="margin-top:6px" onclick="merkGjennomfort(${v.id}, ${!v.done_at})">${v.done_at ? "Angre gjennomført" : "✔ Merk gjennomført"}</button>` : ""}` : ""}
           </div>`).join("") || '<p class="dempa" style="margin:0">Ingenting avgjort enno.</p>'}
@@ -1001,9 +1003,12 @@
         ${liste.map(s => `<div class="treff" style="${s.handled ? "opacity:.55" : ""}">
           <p style="white-space:pre-line; margin:0">${esc(s.body)}</p>
           <div class="smaa" style="margin-top:6px">${s.anonymous ? "🕶️ Anonym" : "Frå " + esc(s.author_name || "–")} · ${datoKort(s.created_at)}${s.handled ? " · ✔ Behandla" : ""}</div>
-          ${meg.styre ? `<div class="rad" style="margin-top:8px">
+          <div class="rad" style="margin-top:8px">
+            <button type="button" class="sekundar liten" onclick="opneSakDiskusjon('sak', ${s.id})">Diskusjon</button>
+            ${meg.styre ? `
             ${hast ? `<button class="sekundar liten" onclick="sakBehandla(${s.id}, ${!s.handled})">${s.handled ? "Opne att" : "✔ Merk som behandla"}</button>` : ""}
-            <button class="fare liten" onclick="fjernSak(${s.id})">Fjern</button></div>` : ""}
+            <button class="fare liten" onclick="fjernSak(${s.id})">Fjern</button>` : ""}
+          </div>
         </div>`).join("") || '<p class="dempa" style="margin:0">Ingen saker.</p>'}
       </div>`;
     }
@@ -2113,6 +2118,25 @@
     }
 
     function opneTreffDiskusjon(id) {
+      opneDiskusjon({
+        hent: p_before => rpc("event_discussion", { p_id: id, p_before }),
+        async send(p_body) {
+          const kommentar = await rpc("event_comment_post", { p_id: id, p_body });
+          db.functions.invoke("chat-push", { body: { action: "diskusjon", comment_id: kommentar } }).catch(() => {});
+        },
+        les: p_comment_id => rpc("event_discussion_seen", { p_id: id, p_comment_id })
+          .then(oppdaterDiskusjonsmerke),
+      });
+    }
+
+    function opneSakDiskusjon(p_kind, p_id) {
+      opneDiskusjon({
+        hent: p_before => rpc("agm_discussion", { p_kind, p_id, p_before }),
+        send: p_body => rpc("agm_discussion_post", { p_kind, p_id, p_body }),
+      });
+    }
+
+    function opneDiskusjon(traad) {
       document.querySelector("dialog.treff-diskusjon[open]")?.close();
       const dialog = document.createElement("dialog");
       dialog.className = "treff-diskusjon";
@@ -2140,10 +2164,10 @@
       async function last(forrige = false) {
         eldre.disabled = true;
         try {
-          const data = await rpc("event_discussion", { p_id: id, p_before: forrige ? eldste : null });
+          const data = await traad.hent(forrige ? eldste : null);
           if (!dialog.open) return;
           if (!data) {
-            status.textContent = "Arrangementet er ikkje lenger tilgjengeleg.";
+            status.textContent = "Diskusjonen er ikkje lenger tilgjengeleg.";
             send.disabled = true;
             eldre.hidden = true;
             return;
@@ -2161,10 +2185,7 @@
           else innlegg.innerHTML = html;
           status.textContent = kommentarar.length ? "" : "Ingen innlegg enno.";
           send.disabled = false;
-          if (!forrige && nyaste) {
-            rpc("event_discussion_seen", { p_id: id, p_comment_id: nyaste })
-              .then(oppdaterDiskusjonsmerke).catch(() => {});
-          }
+          if (!forrige && nyaste && traad.les) traad.les(nyaste).catch(() => {});
         } catch {
           status.textContent = "Klarte ikkje å laste diskusjonen. Prøv å opne han på nytt.";
         } finally {
@@ -2181,8 +2202,7 @@
         if (!tekst || send.disabled || eldre.disabled) return;
         send.disabled = felt.disabled = eldre.disabled = true;
         try {
-          const kommentar = await rpc("event_comment_post", { p_id: id, p_body: tekst });
-          db.functions.invoke("chat-push", { body: { action: "diskusjon", comment_id: kommentar } }).catch(() => {});
+          await traad.send(tekst);
           felt.value = "";
           if (dialog.open) await last();
         } catch {
