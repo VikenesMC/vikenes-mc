@@ -148,6 +148,12 @@
     table.tilgang td { padding: 8px 4px; border-top: 1px solid #333; text-align: center; }
     table.tilgang td:first-child { text-align: left; min-width: 110px; }
     table.tilgang input[type=checkbox] { width: 22px; height: 22px; margin: 0; accent-color: var(--oransje); }
+    .treff-diskusjon { width: min(560px, calc(100% - 32px)); max-height: 85dvh; box-sizing: border-box; color: inherit; background: var(--kort); border: 1px solid var(--dempa); border-radius: 12px; padding: 16px; }
+    .treff-diskusjon::backdrop { background: #000a; }
+    .treff-diskusjon h2 { margin: 0; flex: 1; }
+    .treff-diskusjon article { border-bottom: 1px solid var(--dempa); padding: 8px 0; }
+    .treff-diskusjon article p { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .treff-diskusjon form { margin-top: 12px; }
   </style>
 </head>
 <body>
@@ -2041,7 +2047,87 @@
       return `<div class="jane">
         <button class="${e.mitt === true ? "vald-ja" : ""}" onclick="svarTreff(${e.id}, ${e.mitt === true ? "null" : "true"}, '${kjelde}')">👍 Ja${e.ja.length ? " (" + e.ja.length + ")" : ""}</button>
         <button class="${e.mitt === false ? "vald-nei" : ""}" onclick="svarTreff(${e.id}, ${e.mitt === false ? "null" : "false"}, '${kjelde}')">👎 Nei${e.nei.length ? " (" + e.nei.length + ")" : ""}</button>
+        <button type="button" class="sekundar" onclick="opneTreffDiskusjon(${e.id})">Diskusjon</button>
       </div>`;
+    }
+
+    function opneTreffDiskusjon(id) {
+      const dialog = document.createElement("dialog");
+      dialog.className = "treff-diskusjon";
+      dialog.setAttribute("aria-labelledby", "diskusjon-tittel");
+      dialog.innerHTML = `
+        <div class="rad">
+          <h2 id="diskusjon-tittel">Diskusjon</h2>
+          <button type="button" class="sekundar liten" data-lukk>Lukk</button>
+        </div>
+        <p role="status" class="smaa" data-status>Lastar diskusjonen …</p>
+        <button type="button" class="sekundar liten" data-eldre hidden>Vis eldre innlegg</button>
+        <div data-innlegg></div>
+        <form>
+          <label for="diskusjon-tekst">Skriv eit innlegg</label>
+          <textarea id="diskusjon-tekst" rows="3" maxlength="2000" required></textarea>
+          <button type="submit" disabled>Send</button>
+        </form>`;
+      const status = dialog.querySelector("[data-status]");
+      const eldre = dialog.querySelector("[data-eldre]");
+      const innlegg = dialog.querySelector("[data-innlegg]");
+      const felt = dialog.querySelector("textarea");
+      const send = dialog.querySelector("[type=submit]");
+      let eldste = null;
+
+      async function last(forrige = false) {
+        eldre.disabled = true;
+        try {
+          const data = await rpc("event_discussion", { p_id: id, p_before: forrige ? eldste : null });
+          if (!dialog.open) return;
+          if (!data) {
+            status.textContent = "Arrangementet er ikkje lenger tilgjengeleg.";
+            send.disabled = true;
+            eldre.hidden = true;
+            return;
+          }
+          dialog.querySelector("h2").textContent = data.title;
+          const kommentarar = data.comments.slice(0, 50);
+          eldste = kommentarar.at(-1)?.id ?? eldste;
+          eldre.hidden = data.comments.length <= 50;
+          const html = kommentarar.reverse().map(k => `<article>
+            <div class="smaa"><b>${esc(k.author_name)}</b> · ${esc(new Date(k.created_at).toLocaleString("nb-NO"))}</div>
+            <p>${esc(k.body)}</p>
+          </article>`).join("");
+          if (forrige) innlegg.insertAdjacentHTML("afterbegin", html);
+          else innlegg.innerHTML = html;
+          status.textContent = kommentarar.length ? "" : "Ingen innlegg enno.";
+          send.disabled = false;
+        } catch {
+          status.textContent = "Klarte ikkje å laste diskusjonen. Prøv å opne han på nytt.";
+        } finally {
+          eldre.disabled = false;
+        }
+      }
+
+      eldre.onclick = () => last(true);
+      dialog.querySelector("[data-lukk]").onclick = () => dialog.close();
+      dialog.addEventListener("close", () => dialog.remove(), { once: true });
+      dialog.querySelector("form").onsubmit = async e => {
+        e.preventDefault();
+        const tekst = felt.value.trim();
+        if (!tekst || send.disabled || eldre.disabled) return;
+        send.disabled = felt.disabled = eldre.disabled = true;
+        try {
+          await rpc("event_comment_send", { p_id: id, p_body: tekst });
+          felt.value = "";
+          if (dialog.open) await last();
+        } catch {
+          status.textContent = "Klarte ikkje å sende innlegget. Prøv igjen.";
+          send.disabled = eldre.disabled = false;
+        } finally {
+          felt.disabled = false;
+          if (dialog.open) felt.focus();
+        }
+      };
+      document.body.append(dialog);
+      dialog.showModal();
+      last();
     }
 
     function treffHtml(e) {
