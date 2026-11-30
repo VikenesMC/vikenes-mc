@@ -859,11 +859,21 @@
       ];
       const tekst = v => v === true ? "Ja" : v === false ? "Nei" : "Ikkje registrert";
       return `<div class="info" style="margin-top:6px">
+        ${m.profile_text ? `<p style="white-space:pre-wrap; overflow-wrap:anywhere; margin:0 0 6px">${esc(m.profile_text)}</p>` : ""}
         <div><b>Ansvarsområde</b> · ${esc(m.responsibilities || "Ikkje registrert")}</div>
         ${felt.map(([, namn, v]) => `<div><b>${namn}</b> · ${tekst(v)}</div>`).join("")}
         ${["President", "Vice President"].includes(meg.role) ? `<details style="margin-top:8px">
-          <summary>Endre ansvarsområde og utstyr</summary>
+          <summary>Rediger medlemsopplysningar</summary>
           <form onsubmit="lagreMedlemsinfo(event, '${m.id}')">
+            <label>Namn
+              <input name="p_name" required minlength="2" maxlength="100" value="${esc(m.name)}">
+            </label>
+            <label>Telefon
+              <input name="p_phone" type="tel" value="${esc(m.phone || "")}">
+            </label>
+            <label>Om medlemmen
+              <textarea name="p_profile_text" rows="3" maxlength="2000">${esc(m.profile_text || "")}</textarea>
+            </label>
             <label>Ansvarsområde
               <input name="p_responsibilities" maxlength="300" value="${esc(m.responsibilities || "")}">
             </label>
@@ -891,13 +901,18 @@
       knapp.disabled = true;
       status.textContent = "";
       try {
-        await rpc("member_details_save", {
-          p_id: id, p_responsibilities: data.get("p_responsibilities"),
+        await rpc("member_profile_save", {
+          p_id: id, p_name: data.get("p_name"), p_phone: data.get("p_phone"),
+          p_profile_text: data.get("p_profile_text"), p_responsibilities: data.get("p_responsibilities"),
           p_vest: val("p_vest"), p_patch: val("p_patch"), p_key1: val("p_key1"), p_key2: val("p_key2"),
         });
         if (aktivFane === "medlemmer") await visFane("medlemmer");
-      } catch {
-        status.textContent = "Klarte ikkje å lagre medlemsinfo. Prøv igjen.";
+      } catch (e) {
+        status.textContent = {
+          bad_name: "Namnet må ha mellom 2 og 100 teikn.",
+          bad_phone: "Skriv eit norsk telefonnummer med 8 siffer, eller la feltet stå tomt.",
+          phone_exists: "Telefonnummeret er registrert på ein annan medlem.",
+        }[e.message] || "Klarte ikkje å lagre medlemsinfo. Prøv igjen.";
       } finally {
         knapp.disabled = false;
       }
@@ -912,7 +927,7 @@
             <button onclick="sett('${m.id}', 'approved')">Godkjenn</button>
             <button class="sekundar" onclick="sett('${m.id}', 'removed', 'Avvise')">Avvis</button></div>`;
         } else if (m.status === "approved") {
-          knappar = `<button class="sekundar liten" style="margin-top:6px" onclick="visRediger('${m.id}')">✏️ Rediger</button>`;
+          knappar = `<button class="sekundar liten" style="margin-top:6px" onclick="visRediger('${m.id}')">Tittel og klubbtilgang</button>`;
         } else {
           knappar = `<div class="rad">${rolleVal(m.id, m.role)}
             <button class="sekundar" onclick="sett('${m.id}', 'approved')">Gje tilgang att</button></div>`;
@@ -942,7 +957,7 @@
         <div class="kort">
           <h2 style="margin-top:0">Medlemmer (${godkjende.length})</h2>
           ${godkjende.map(medlemRad).join("") || '<p class="dempa">Ingen enno.</p>'}
-          ${meg.leader ? '<p class="dempa" style="font-size:14px">Byte av tittel og sletting må godkjennast av heile styret. Du kan ikkje endre deg sjølv.</p>' : ""}
+          ${meg.leader ? '<p class="dempa" style="font-size:14px">Styret godkjenner tittelbyte og forslag om å fjerne klubbtilgang.</p>' : ""}
         </div>
         ${fjerna.length ? `<div class="kort" style="border-top-color:#555">
           <h2 style="margin-top:0">Utan tilgang</h2>
