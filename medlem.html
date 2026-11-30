@@ -103,6 +103,11 @@
     .mld .kven { font-size: 13px; color: var(--oransje); font-weight: bold; margin: 0 0 2px 4px; }
     .mld .meta { font-size: 12px; color: var(--dempa); margin: 2px 4px 0; }
     .mld .meta button { background: none; color: var(--dempa); padding: 0; margin: 0; font-size: 12px; font-weight: normal; text-decoration: underline; }
+    .mld .chat-handlingar { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; }
+    .mld .meta .chat-lik { padding: 4px 8px; border: 1px solid var(--dempa); border-radius: 12px; text-decoration: none; }
+    .mld .meta .chat-lik[aria-pressed="true"] { color: var(--oransje); border-color: var(--oransje); }
+    .chat-redigering textarea { min-height: 70px; resize: vertical; }
+    .chat-redigering button { margin-right: 8px; }
     .mld.min { margin-left: auto; }
     .mld.min .boble { background: var(--oransje); color: #000; border-radius: 14px 14px 4px 14px; }
     .mld.min .meta { text-align: right; }
@@ -426,7 +431,9 @@
       visVarselboks();
       visLeiarvarsel();
       document.getElementById("chatlogg").innerHTML = "";
+      const denneChatten = chat;
       await hentChat(true);
+      if (chat !== denneChatten || aktivFane !== "chat") return;
       chat.timer = setInterval(() => { if (!document.hidden) hentChat(false); }, 4000);
     }
 
@@ -459,18 +466,29 @@
       if (!chat.dagar.has(dag)) { chat.dagar.add(dag); skil = `<div class="dag">${esc(dagTekst(m.created_at))}</div>`; }
       return `${skil}<div class="mld ${min ? "min" : ""}" data-id="${m.id}">
           <div class="kven">${esc(m.author)}</div>
-          <div class="boble">${esc(m.body)}${m.event ? treffkortHtml(m.event) : ""}</div>
+          <div class="boble"><span class="mld-tekst">${esc(m.body)}</span>${m.event ? treffkortHtml(m.event) : ""}</div>
           <div class="meta">${esc(klokke(m.created_at))} ·
-            <button onclick="visSettAv(${m.id})">Sett av <span class="sett">${m.seen}</span> av ${chat.total}</button></div>
+            <button onclick="visSettAv(${m.id})">Sett av <span class="sett">${m.seen}</span> av ${chat.total}</button><span class="chat-handlingar"></span></div>
         </div>`;
     }
 
     async function hentChat(forsteGong) {
+      const denneChatten = chat;
+      const logg = document.getElementById("chatlogg");
+      if (!logg || chat.lastar) return;
+      chat.lastar = true;
+      try {
+        await oppdaterChat(forsteGong, denneChatten, logg);
+      } finally {
+        denneChatten.lastar = false;
+      }
+    }
+
+    async function oppdaterChat(forsteGong, denneChatten, logg) {
       let r;
       try { r = await rpc("chat_list", { p_after: chat.siste }); }
-      catch (e) { if (forsteGong) document.getElementById("chatlogg").innerHTML = `<p class="feil">${esc(e.message)}</p>`; return; }
-      const logg = document.getElementById("chatlogg");
-      if (!logg) return;
+      catch (e) { if (forsteGong) logg.innerHTML = `<p class="feil">${esc(e.message)}</p>`; return; }
+      if (chat !== denneChatten || !logg.isConnected) return;
       chat.total = r.total;
       const nedst = logg.scrollHeight - logg.scrollTop - logg.clientHeight < 80;
       if (forsteGong && !r.messages.length) logg.innerHTML = '<p class="dempa" id="tomchat">Ingen meldingar enno. Skriv den første!</p>';
@@ -490,7 +508,102 @@
           }
         } catch (e) { /* prøver igjen neste runde */ }
       }
+      if (chat !== denneChatten || !logg.isConnected) return;
       if (chat.siste && !document.hidden) rpc("chat_mark_read", { p_id: chat.siste }).catch(() => {});
+      if (chat.forste) {
+        try {
+          const status = await rpc("chat_message_states", { p_from: chat.forste });
+          for (const rad of logg.querySelectorAll(".mld[data-id]")) {
+            const melding = status[rad.dataset.id];
+            if (melding) visChatHandlingar(rad, melding);
+          }
+          if (nedst) logg.scrollTop = logg.scrollHeight;
+        } catch (e) { /* prøver igjen neste runde */ }
+      }
+    }
+
+    function visChatHandlingar(rad, melding) {
+      const tekst = rad.querySelector(".mld-tekst");
+      if (melding.edited_body !== null) tekst.textContent = melding.edited_body;
+      const handlingar = rad.querySelector(".chat-handlingar");
+      if (handlingar.childElementCount === 0) {
+        handlingar.innerHTML = '<span class="chat-redigert" hidden>Redigert</span>';
+        if (melding.can_edit) {
+          const knapp = document.createElement("button");
+          knapp.type = "button";
+          knapp.textContent = "Rediger";
+          knapp.onclick = () => redigerChat(rad);
+          handlingar.append(knapp);
+        }
+        if (melding.can_like) {
+          const knapp = document.createElement("button");
+          knapp.type = "button";
+          knapp.className = "chat-lik";
+          knapp.onclick = () => likChat(rad, knapp);
+          handlingar.append(knapp);
+        } else {
+          handlingar.insertAdjacentHTML("beforeend", '<span class="chat-liktal"></span>');
+        }
+      }
+      handlingar.querySelector(".chat-redigert").hidden = melding.edited_body === null;
+      const knapp = handlingar.querySelector(".chat-lik");
+      if (knapp) {
+        knapp.textContent = `👍 ${melding.likes}`;
+        knapp.setAttribute("aria-label", `Tommel opp, ${melding.likes} reaksjonar`);
+        knapp.setAttribute("aria-pressed", melding.liked);
+      } else {
+        handlingar.querySelector(".chat-liktal").textContent = melding.likes ? `👍 ${melding.likes}` : "";
+      }
+    }
+
+    async function likChat(rad, knapp) {
+      knapp.disabled = true;
+      const liked = knapp.getAttribute("aria-pressed") !== "true";
+      try {
+        await rpc("chat_set_like", { p_id: rad.dataset.id, p_liked: liked });
+        knapp.setAttribute("aria-pressed", liked);
+        if (rad.isConnected) await hentChat(false);
+      } catch (e) {
+        alert("Klarte ikkje å lagre tommel opp: " + e.message);
+      } finally {
+        knapp.disabled = false;
+      }
+    }
+
+    function redigerChat(rad) {
+      if (rad.querySelector(".chat-redigering")) return;
+      const tekst = rad.querySelector(".mld-tekst");
+      const skjema = document.createElement("form");
+      skjema.className = "chat-redigering";
+      skjema.innerHTML = '<textarea maxlength="2000" required aria-label="Rediger melding"></textarea><button type="submit" class="liten">Lagre</button><button type="button" class="liten">Avbryt</button>';
+      const felt = skjema.querySelector("textarea");
+      const [lagre, avbryt] = skjema.querySelectorAll("button");
+      felt.value = tekst.textContent;
+      tekst.hidden = true;
+      tekst.after(skjema);
+      felt.focus();
+      function lukk() {
+        skjema.remove();
+        tekst.hidden = false;
+        rad.querySelector(".chat-handlingar button")?.focus();
+      }
+      avbryt.onclick = lukk;
+      skjema.onsubmit = async e => {
+        e.preventDefault();
+        const body = felt.value.trim();
+        if (!body || body === tekst.textContent) return lukk();
+        felt.disabled = lagre.disabled = avbryt.disabled = true;
+        try {
+          await rpc("chat_edit", { p_id: rad.dataset.id, p_body: body });
+          tekst.textContent = body;
+          rad.querySelector(".chat-redigert").hidden = false;
+          lukk();
+        } catch (err) {
+          alert("Klarte ikkje å lagre meldinga: " + err.message);
+          felt.disabled = lagre.disabled = avbryt.disabled = false;
+          felt.focus();
+        }
+      };
     }
 
     async function sendChat() {
