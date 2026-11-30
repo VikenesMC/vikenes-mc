@@ -370,7 +370,7 @@
         </div>
         <div class="faner2">
           <button data-fane="chat" onclick="visFane('chat')">Chat</button>
-          <button data-fane="kalender" onclick="visFane('kalender')">Kalender</button>
+          <button data-fane="kalender" onclick="visFane('kalender')">Kalender<span id="kalender-varseltal"></span></button>
           <button data-fane="arkiv" onclick="visFane('arkiv')">Arkiv</button>
           <button data-fane="bilete" onclick="visFane('bilete')">Bilete</button>
           <button data-fane="quiz" onclick="visFane('quiz')">MC Quiz</button>
@@ -393,6 +393,7 @@
       } else {
         visFane(aktivFane);
       }
+      oppdaterDiskusjonsmerke();
       if (!window._diskusjonTimer) window._diskusjonTimer = setInterval(() => {
         if (!document.hidden && meg?.status === "approved") oppdaterDiskusjonsmerke();
       }, 15000);
@@ -2091,14 +2092,18 @@
 
     let diskusjonSjekk = 0;
     async function oppdaterDiskusjonsmerke() {
-      const merke = [...document.querySelectorAll("[data-diskusjon-merke]")];
-      if (!merke.length) return;
-      const ids = [...new Set(merke.map(m => Number(m.dataset.diskusjonMerke)))];
+      const talmerke = document.getElementById("kalender-varseltal");
+      if (!talmerke) return;
       const sjekk = ++diskusjonSjekk;
       try {
-        const uleste = new Set(await rpc("event_discussion_unread", { p_ids: ids }));
-        if (sjekk !== diskusjonSjekk) return;
-        merke.forEach(m => { m.hidden = !uleste.has(Number(m.dataset.diskusjonMerke)); });
+        const uleste = await rpc("event_discussion_unread_counts");
+        if (sjekk !== diskusjonSjekk || !talmerke.isConnected) return;
+        const ider = new Set(uleste.map(rad => String(rad.event_id)));
+        const tal = uleste.reduce((sum, rad) => sum + Number(rad.unread_count), 0);
+        talmerke.innerHTML = tal ? ` <span class="korg-merke" aria-label="${tal} uleste kommentarar">${tal}</span>` : "";
+        document.querySelectorAll("[data-diskusjon-merke]").forEach(m => {
+          m.hidden = !ider.has(m.dataset.diskusjonMerke);
+        });
       } catch { /* Kalenderen kan framleis brukast. */ }
     }
 
