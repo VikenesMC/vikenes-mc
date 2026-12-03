@@ -157,6 +157,9 @@
     .treff-diskusjon article p { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
     .treff-diskusjon form { margin-top: 12px; }
     [data-patch-rad][hidden] { display: none; }
+    .patch-sider { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 420px; margin: 2px 0 4px; }
+    .patch-sider ul { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+    .patch-sider fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
   </style>
 </head>
 <body>
@@ -851,7 +854,7 @@
         `<option value="${esc(r)}" ${r === valt ? "selected" : ""}>${esc(r)}</option>`).join("")}</select>`;
     }
 
-    const MAKS_PATCHAR = 6;
+    const PATCHAR_PER_SIDE = 3;
 
     function visNestePatch(felt) {
       const rader = [...felt.closest("fieldset").querySelectorAll("[data-patch-rad]")];
@@ -866,11 +869,19 @@
       ];
       const tekst = v => v === true ? "Ja" : v === false ? "Nei" : "Ikkje registrert";
       const patchar = m.patch_texts || [];
+      const sider = ["Venstre", "Høgre"].map((namn, i) => ({
+        namn, verdiar: patchar.slice(i * PATCHAR_PER_SIDE, (i + 1) * PATCHAR_PER_SIDE),
+      }));
       return `<div class="info" style="margin-top:6px">
         ${m.profile_text ? `<p style="white-space:pre-wrap; overflow-wrap:anywhere; margin:0 0 6px">${esc(m.profile_text)}</p>` : ""}
         <div><b>Ansvarsområde</b> · ${esc(m.responsibilities || "Ikkje registrert")}</div>
         <div><b>Vest</b>${m.vest_year ? " · " + esc(m.vest_year) : ""}</div>
-        <div><b>Patch</b>${patchar.length ? `<ul>${patchar.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}</div>
+        <div><b>Patch</b>${patchar.some(Boolean) ? `<div class="patch-sider">
+          ${sider.map(({ namn, verdiar }) => `<div>
+            <b>${namn}</b>
+            <ul>${verdiar.filter(Boolean).map(p => `<li>${esc(p)}</li>`).join("")}</ul>
+          </div>`).join("")}
+        </div>` : ""}</div>
         ${felt.map(([, namn, v]) => `<div><b>${namn}</b> · ${tekst(v)}</div>`).join("")}
         ${["President", "Vice President"].includes(meg.role) ? `<details style="margin-top:8px">
           <summary>Rediger medlemsopplysningar</summary>
@@ -897,14 +908,19 @@
             <label>År vesten blei utlevert
               <input name="p_vest_year" type="number" min="1900" max="${new Date().getFullYear()}" step="1" value="${esc(m.vest_year ?? "")}">
             </label>
-            ${meg.role === "President" ? `<fieldset style="margin-top:8px">
-              <legend>Tekst på patchane</legend>
-              ${Array.from({ length: MAKS_PATCHAR }, (_, i) => `
-                <label data-patch-rad ${i > patchar.length ? "hidden" : ""} style="margin-top:6px">
-                  Patch ${i + 1}
-                  <input name="patch_tekst" value="${esc(patchar[i] || "")}" maxlength="100" oninput="visNestePatch(this)">
-                </label>`).join("")}
-            </fieldset>` : ""}
+            ${meg.role === "President" ? `<div style="margin-top:8px">
+              <b>Tekst på patchane</b>
+              <div class="patch-sider">
+                ${sider.map(({ namn, verdiar }) => `<fieldset>
+                  <legend>${namn}</legend>
+                  ${Array.from({ length: PATCHAR_PER_SIDE }, (_, i) => `
+                    <label data-patch-rad ${i > verdiar.findLastIndex(Boolean) + 1 ? "hidden" : ""} style="margin-top:6px">
+                      Patch ${i + 1}
+                      <input name="patch_tekst" value="${esc(verdiar[i] || "")}" maxlength="100" oninput="visNestePatch(this)">
+                    </label>`).join("")}
+                </fieldset>`).join("")}
+              </div>
+            </div>` : ""}
             <button type="submit" class="liten" style="margin-top:8px">Lagre</button>
             <p role="status" class="feil" data-medlemsinfo-status></p>
           </form>
