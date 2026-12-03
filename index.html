@@ -83,8 +83,8 @@
     .front .knappar { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
     .front .knappar .knapp { box-shadow: 0 3px 12px rgba(0,0,0,.6); }
     @media (max-width: 760px) {
-      /* Mobil: høgare enn biletformatet så namn og knappar får plass (sidene blir litt skorne) */
-      .front { aspect-ratio: auto; min-height: 320px; padding: 22px 8px 22px; }
+      /* Følg biletformatet på mobil, så heile gruppa kjem med. */
+      .front { max-height: none; padding: 12px 8px; background-size: 100% auto; }
       .front .knappar { gap: 8px; }
       .front .knappar .knapp { padding: 11px 14px; font-size: 15px; }
     }
