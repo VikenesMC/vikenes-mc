@@ -157,6 +157,13 @@
     .treff-diskusjon article p { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
     .treff-diskusjon form { margin-top: 12px; }
     [data-patch-rad][hidden] { display: none; }
+    .medlemsdetaljar { display: grid; gap: 4px; }
+    .medlemsoverskrift { color: var(--oransje); font-weight: 700; }
+    .medlemsnoklar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .medlemsnokkel { display: inline-block; min-width: 22px; padding: 0 5px; border-radius: 6px; background: #383838; color: #fff; text-align: center; }
+    .nokkelval { border: 0; padding: 0; margin: 8px 0 0; }
+    .nokkelval .rad label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+    .nokkelval input { width: 20px; height: 20px; margin: 0; accent-color: var(--oransje); }
     .patch-sider { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 420px; margin: 2px 0 4px; }
     .patch-sider ul { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
     .patch-sider fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
@@ -863,26 +870,25 @@
     }
 
     function medlemsinfoHtml(m) {
-      const felt = [
-        ["p_key1", "Nøkkel 1", m.key1_received],
-        ["p_key2", "Nøkkel 2", m.key2_received],
-      ];
-      const tekst = v => v === true ? "Ja" : v === false ? "Nei" : "Ikkje registrert";
+      const noklar = [m.key1_received, m.key2_received];
       const patchar = m.patch_texts || [];
       const sider = ["Venstre", "Høgre"].map((namn, i) => ({
         namn, verdiar: patchar.slice(i * PATCHAR_PER_SIDE, (i + 1) * PATCHAR_PER_SIDE),
       }));
-      return `<div class="info" style="margin-top:6px">
+      return `<div class="info medlemsdetaljar" style="margin-top:6px">
         ${m.profile_text ? `<p style="white-space:pre-wrap; overflow-wrap:anywhere; margin:0 0 6px">${esc(m.profile_text)}</p>` : ""}
-        <div><b>Ansvarsområde</b> · ${esc(m.responsibilities || "Ikkje registrert")}</div>
-        <div><b>Vest</b>${m.vest_year ? " · " + esc(m.vest_year) : ""}</div>
-        <div><b>Patch</b>${patchar.some(Boolean) ? `<div class="patch-sider">
+        <div><b class="medlemsoverskrift">Ansvarsområde</b> · ${esc(m.responsibilities || "Ikkje registrert")}</div>
+        <div><b class="medlemsoverskrift">Vest</b>${m.vest_year ? " · " + esc(m.vest_year) : ""}</div>
+        <div><b class="medlemsoverskrift">Patch</b>${patchar.some(Boolean) ? `<div class="patch-sider">
           ${sider.map(({ namn, verdiar }) => `<div>
             <b>${namn}</b>
             <ul>${verdiar.filter(Boolean).map(p => `<li>${esc(p)}</li>`).join("")}</ul>
           </div>`).join("")}
         </div>` : ""}</div>
-        ${felt.map(([, namn, v]) => `<div><b>${namn}</b> · ${tekst(v)}</div>`).join("")}
+        <div class="medlemsnoklar">
+          <b class="medlemsoverskrift">Nøkkel</b>
+          ${noklar.map((har, i) => har ? `<span class="medlemsnokkel">${i + 1}</span>` : "").join("")}
+        </div>
         ${["President", "Vice President"].includes(meg.role) ? `<details style="margin-top:8px">
           <summary>Rediger medlemsopplysningar</summary>
           <form onsubmit="lagreMedlemsinfo(event, '${m.id}')">
@@ -898,13 +904,15 @@
             <label>Ansvarsområde
               <input name="p_responsibilities" maxlength="300" value="${esc(m.responsibilities || "")}">
             </label>
-            <div class="rad">
-              ${felt.map(([id, namn, v]) => `<label>${namn}
-                <select name="${id}">
-                  ${[null, true, false].map(val => `<option value="${val ?? ""}" ${(v ?? null) === val ? "selected" : ""}>${tekst(val)}</option>`).join("")}
-                </select>
-              </label>`).join("")}
-            </div>
+            <fieldset class="nokkelval">
+              <legend class="medlemsoverskrift">Nøkkel</legend>
+              <div class="rad">
+                ${noklar.map((har, i) => `<label>
+                  <input name="nokkel" type="checkbox" value="${i + 1}" ${har ? "checked" : ""}>
+                  ${i + 1}
+                </label>`).join("")}
+              </div>
+            </fieldset>
             <label>År vesten blei utlevert
               <input name="p_vest_year" type="number" min="1900" max="${new Date().getFullYear()}" step="1" value="${esc(m.vest_year ?? "")}">
             </label>
@@ -936,14 +944,15 @@
       const knapp = event.submitter;
       const status = form.querySelector("[data-medlemsinfo-status]");
       const data = new FormData(form);
-      const val = namn => data.get(namn) === "" ? null : data.get(namn) === "true";
+      const noklar = data.getAll("nokkel");
+      const nokkel = (nr, forrige) => noklar.includes(nr) ? true : forrige === true ? false : forrige ?? null;
       knapp.disabled = true;
       status.textContent = "";
       try {
         await rpc("member_profile_save_gear", {
           p_id: id, p_name: data.get("p_name"), p_phone: data.get("p_phone"),
           p_profile_text: data.get("p_profile_text"), p_responsibilities: data.get("p_responsibilities"),
-          p_vest: m.vest_received ?? null, p_patch: m.patch_received ?? null, p_key1: val("p_key1"), p_key2: val("p_key2"),
+          p_vest: m.vest_received ?? null, p_patch: m.patch_received ?? null, p_key1: nokkel("1", m.key1_received), p_key2: nokkel("2", m.key2_received),
           p_vest_year: data.get("p_vest_year") ? Number(data.get("p_vest_year")) : null,
           p_patch_texts: data.has("patch_tekst") ? data.getAll("patch_tekst") : null,
         });
