@@ -390,7 +390,7 @@
           <button data-fane="bilete" onclick="visFane('bilete')">Bilete</button>
           <button data-fane="quiz" onclick="visFane('quiz')">MC Quiz</button>
           <button data-fane="regnskap" onclick="visFane('regnskap')">Regnskap</button>
-          <button data-fane="oppgaver" onclick="visFane('oppgaver')">Oppgåver</button>
+          <button data-fane="oppgaver" onclick="visFane('oppgaver')">Oppgåver<span id="oppgavetal"></span></button>
           <button data-fane="arsmote" onclick="visFane('arsmote')">Saker</button>
           <button data-fane="aarsmote" onclick="visFane('aarsmote')">Årsmøte</button>
           <button data-fane="klubbhus" onclick="visFane('klubbhus')">Klubbhuset<span id="korg-tal-fane"></span></button>
@@ -410,8 +410,11 @@
         visFane(aktivFane);
       }
       oppdaterDiskusjonsmerke();
+      oppdaterOppgavetal();
       if (!window._diskusjonTimer) window._diskusjonTimer = setInterval(() => {
-        if (!document.hidden && meg?.status === "approved") oppdaterDiskusjonsmerke();
+        if (document.hidden || meg?.status !== "approved") return;
+        oppdaterDiskusjonsmerke();
+        oppdaterOppgavetal();
       }, 15000);
       oppdaterKorg();
       if (!window._korgTimer) window._korgTimer = setInterval(() => { if (!document.hidden) oppdaterKorg(); }, 60000);
@@ -2257,6 +2260,16 @@
       });
     }
 
+    async function oppdaterOppgavetal() {
+      const merke = document.getElementById("oppgavetal");
+      if (!merke) return;
+      try {
+        const tal = Number(await rpc("club_task_active_count"));
+        if (!merke.isConnected) return;
+        merke.innerHTML = tal > 0 ? ` <span class="korg-merke" aria-label="${tal} aktive oppgåver">${tal}</span>` : "";
+      } catch { /* Prøv igjen ved neste oppdatering. */ }
+    }
+
     async function visOppgaver() {
       const fane = document.getElementById("fane");
       fane.innerHTML = '<p class="dempa">Lastar oppgåver …</p>';
@@ -2296,7 +2309,7 @@
               <h3 data-oppgave-tittel></h3>
               <label>Oppgåve <input name="title" required minlength="2" maxlength="120" placeholder="Til dømes: Pusse opp kjøkkenet"></label>
               <label>Kva skal gjerast? <textarea name="description" rows="3" maxlength="3000"></textarea></label>
-              <fieldset class="oppgave-ansvarlege">
+              <fieldset class="oppgave-ansvarlege" hidden disabled>
                 <legend>Ansvarlege</legend>
                 ${members.map(m => `<label><input type="checkbox" name="assignee" value="${esc(m.id)}"> ${esc(m.name)}</label>`).join("")}
               </fieldset>
@@ -2313,12 +2326,14 @@
         const skjema = fane.querySelector("[data-oppgave-skjema]");
         const ny = fane.querySelector("[data-ny-oppgave]");
         const feil = skjema.querySelector("[data-oppgave-feil]");
+        const ansvarlege = skjema.querySelector(".oppgave-ansvarlege");
         let redigerId = null;
         let hovudId = null;
         function opneSkjema(oppgave, hovud) {
           skjema.reset();
           redigerId = oppgave?.id ?? null;
           hovudId = hovud?.id ?? null;
+          ansvarlege.hidden = ansvarlege.disabled = !oppgave && !hovud;
           skjema.querySelector("[data-oppgave-tittel]").textContent = hovud
             ? "Deloppgåve til " + hovud.title : oppgave ? "Rediger oppgåva" : "Ny oppgåve";
           skjema.elements.title.value = oppgave?.title ?? "";
@@ -2345,6 +2360,7 @@
               ...(hovudId === null ? { p_id: redigerId } : { p_parent: hovudId }), p_title: verdiar.get("title"),
               p_description: verdiar.get("description"), p_assignees: verdiar.getAll("assignee"),
             });
+            oppdaterOppgavetal();
             if (aktivFane === "oppgaver") await visOppgaver();
           } catch {
             feil.textContent = "Klarte ikkje å lagre oppgåva. Prøv igjen.";
@@ -2364,6 +2380,7 @@
             knapp.disabled = true;
             try {
               await rpc("club_task_set_done", { p_id: t.id, p_done: !t.done });
+              oppdaterOppgavetal();
               if (aktivFane === "oppgaver") await visOppgaver();
             } catch {
               const status = fane.querySelector("[data-status-feil]");
