@@ -727,8 +727,8 @@
         const lov = await Notification.requestPermission();
         if (lov !== "granted") return visVarselboks();
         boks.innerHTML = "Slår på varsel …";
-        const reg = await navigator.serviceWorker.register("sw.js");
-        await navigator.serviceWorker.ready;
+        await navigator.serviceWorker.register("sw.js");
+        const reg = await navigator.serviceWorker.ready;
         let nokkel = await rpc("push_public_key");
         if (!nokkel) {
           const { data, error } = await db.functions.invoke("chat-push", { body: { action: "key" } });
@@ -740,7 +740,12 @@
         const j = ab.toJSON();
         await rpc("push_subscribe", { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_ua: navigator.userAgent });
       } catch (e) {
-        boks.innerHTML = `<span class="feil">Klarte ikkje å slå på varsel: ${esc(e.message || String(e))}</span>`;
+        const grunn = e.message || String(e);
+        const hjelp = /push service error/i.test(grunn)
+          ? "Nettlesaren fekk ikkje registrert telefonen for varsel. Prøv igjen, gjerne på eit anna nett."
+          : "Klarte ikkje å slå på varsel: " + grunn;
+        boks.innerHTML = `<span class="feil">${esc(hjelp)}</span>
+          <br><button type="button" onclick="slaaPaaVarsel()">Prøv igjen</button>`;
         return;
       }
       visVarselboks();
