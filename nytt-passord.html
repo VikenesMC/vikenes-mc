@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="nn">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Nytt passord · Vikenes MC</title>
+  <link rel="stylesheet" href="stil.css">
+  <script>
+    let token = new URLSearchParams(location.hash.slice(1)).get("token");
+    if (location.hash) history.replaceState(history.state, "", location.pathname + location.search);
+    window.AUTH_LAGER = "vmc-passordlenkje";
+    window.AUTH_PASSORDGJENOPPRETTING = true;
+  </script>
+</head>
+<body>
+  <main class="wrap">
+    <div class="kort">
+      <h1>Vel nytt passord</h1>
+      <form id="passordskjema" hidden>
+        <label for="passord">Nytt passord</label>
+        <input id="passord" name="passord" type="password" autocomplete="new-password" minlength="8" required>
+        <label for="gjenta">Gjenta passordet</label>
+        <input id="gjenta" name="gjenta" type="password" autocomplete="new-password" minlength="8" required>
+        <button type="submit" class="stor">Lagre nytt passord</button>
+      </form>
+      <p id="melding" role="status"></p>
+      <a href="medlem.html">Til innlogging</a>
+    </div>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+  <script src="felles.js"></script>
+  <script>
+    let stadfesta = false;
+    const skjema = document.getElementById("passordskjema");
+    const melding = document.getElementById("melding");
+    if (token && /^[A-Za-z0-9_-]{32,256}$/.test(token)) skjema.hidden = false;
+    else melding.textContent = "Lenkja er ugyldig. Be President om ei ny lenkje.";
+
+    skjema.onsubmit = async e => {
+      e.preventDefault();
+      const data = new FormData(skjema);
+      const password = data.get("passord");
+      if (password !== data.get("gjenta")) {
+        melding.textContent = "Passorda må vere like.";
+        return;
+      }
+      e.submitter.disabled = true;
+      try {
+        if (!stadfesta) {
+          const { data: svar, error } = await db.auth.verifyOtp({ token_hash: token, type: "recovery" });
+          if (error || !svar.session) {
+            if (error && (!error.status || error.status >= 500)) {
+              melding.textContent = "Fekk ikkje kontakt med innlogginga. Prøv igjen.";
+              return;
+            }
+            skjema.hidden = true;
+            melding.textContent = "Lenkja er brukt eller har gått ut. Be President om ei ny.";
+            return;
+          }
+          stadfesta = true;
+          token = null;
+        }
+        const { error } = await db.auth.updateUser({ password });
+        if (error) {
+          melding.textContent = error.code === "same_password" ? "Vel eit anna passord enn det førre."
+            : "Klarte ikkje å lagre passordet. Prøv eit anna passord eller be om ei ny lenkje.";
+          return;
+        }
+        skjema.reset();
+        skjema.hidden = true;
+        melding.textContent = "Passordet er endra. Logg inn med det nye passordet.";
+        await db.auth.signOut({ scope: "local" });
+      } catch {
+        if (!skjema.hidden) melding.textContent = "Noko gjekk gale. Prøv igjen.";
+      } finally {
+        e.submitter.disabled = false;
+      }
+    };
+  </script>
+</body>
+</html>

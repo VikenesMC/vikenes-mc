@@ -1007,8 +1007,76 @@
         <div class="info">${m.phone ? `<a href="tel:${esc(m.phone)}">${esc(visTlf(m.phone))}</a>` : ""}
           ${m.email ? " · " + esc(m.email) : ""}</div>
         ${m.status === "approved" ? medlemsinfoHtml(m) : ""}
+        ${m.status === "approved" && meg.role === "President" ? `<details style="margin-top:8px" data-medlemsinnlogging>
+          <summary>Innlogging</summary>
+          <form onsubmit="endreInnloggingsepost(event, '${m.id}')">
+            <label>Innloggings-e-post <input type="email" name="email" required value="${esc(m.email || "")}"></label>
+            <label style="display:flex; align-items:center; gap:6px">
+              <input type="checkbox" required style="width:auto; margin:0"> Eg har stadfesta at adressa tilhøyrer medlemmen.
+            </label>
+            <button type="submit" class="liten" style="margin-top:8px">Lagre ny e-post</button>
+          </form>
+          <button type="button" class="sekundar liten" style="margin-top:8px" onclick="lagInnloggingslenkje(this, '${m.id}')">Lag passordlenkje</button>
+          <p role="status" data-innlogging-status></p>
+        </details>` : ""}
         ${knappar}
       </div>`;
+    }
+
+    async function innloggingAdmin(body) {
+      const { data, error } = await db.functions.invoke("member-login-admin", { body });
+      if (!error) return data;
+      const info = await error.context?.json?.().catch(() => null);
+      throw new Error(info?.error || "unknown_error");
+    }
+
+    async function endreInnloggingsepost(event, medlem) {
+      event.preventDefault();
+      const skjema = event.currentTarget;
+      const epost = new FormData(skjema).get("email").trim();
+      if (!confirm(`Endre innloggingsadressa til ${epost}?`)) return;
+      const status = skjema.closest("[data-medlemsinnlogging]").querySelector("[data-innlogging-status]");
+      event.submitter.disabled = true;
+      status.textContent = "";
+      try {
+        await innloggingAdmin({ action: "email", member_id: medlem, email: epost });
+        const rad = liste.find(m => m.id === medlem);
+        if (rad) rad.email = epost.toLowerCase();
+        status.textContent = "Ny innloggingsadresse er lagra.";
+      } catch (e) {
+        status.textContent = e.message === "email_exists" ? "Adressa er allereie i bruk på ein annan konto."
+          : "Klarte ikkje å endre innloggingsadressa.";
+      } finally {
+        event.submitter.disabled = false;
+      }
+    }
+
+    async function lagInnloggingslenkje(knapp, medlem) {
+      const status = knapp.closest("[data-medlemsinnlogging]").querySelector("[data-innlogging-status]");
+      knapp.disabled = true;
+      status.textContent = "";
+      try {
+        const { token_hash } = await innloggingAdmin({ action: "recovery", member_id: medlem });
+        const lenkje = new URL("nytt-passord.html", BASE_URL);
+        lenkje.hash = new URLSearchParams({ token: token_hash });
+        const felt = document.createElement("input");
+        felt.readOnly = true;
+        felt.setAttribute("aria-label", "Passordlenkje");
+        felt.value = lenkje.href;
+        const kopier = document.createElement("button");
+        kopier.type = "button";
+        kopier.className = "sekundar liten";
+        kopier.textContent = "Kopier lenkja";
+        kopier.onclick = async () => {
+          try { await navigator.clipboard.writeText(felt.value); kopier.textContent = "Kopiert"; }
+          catch { felt.focus(); felt.select(); }
+        };
+        status.append("Send lenkja privat til medlemmen.", felt, kopier);
+      } catch {
+        status.textContent = "Klarte ikkje å lage passordlenkja. Prøv igjen.";
+      } finally {
+        knapp.disabled = false;
+      }
     }
 
     function visMedlemmer() {
