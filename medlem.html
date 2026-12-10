@@ -2487,7 +2487,7 @@
     }
 
     function treffSvarSignatur(e) {
-      return JSON.stringify([e.ja, e.nei.length, e.mitt]);
+      return JSON.stringify([e.ja, e.nei, e.mitt]);
     }
 
     async function svarTreff(id, svar, kjelde) {
@@ -2513,6 +2513,7 @@
         <b>${esc(e.title)}</b><br><span class="dempa">${treffDato(e)}${e.place ? " · " + esc(e.place) : ""}</span>
         ${svarKnappar(e, "chat")}
         ${e.ja.length ? `<div class="smaa" style="margin-top:4px"><b>Kjem:</b> ${e.ja.map(esc).join(", ")}</div>` : ""}
+        ${e.nei.length ? `<div class="smaa" style="margin-top:4px"><b>Kjem ikkje:</b> ${e.nei.map(esc).join(", ")}</div>` : ""}
       </div>`;
     }
 
