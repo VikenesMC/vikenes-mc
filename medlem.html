@@ -167,6 +167,9 @@
     .patch-sider { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 420px; margin: 2px 0 4px; }
     .patch-sider ul { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
     .patch-sider fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
+    .oppgave-ansvarlege { margin: 10px 0; padding: 8px 10px; border: 1px solid #444; border-radius: 8px; }
+    .oppgave-ansvarlege label { display: inline-flex; align-items: center; gap: 6px; margin: 4px 12px 4px 0; }
+    .oppgave-ansvarlege input { width: 18px; height: 18px; margin: 0; accent-color: var(--oransje); }
   </style>
 </head>
 <body>
@@ -386,6 +389,7 @@
           <button data-fane="bilete" onclick="visFane('bilete')">Bilete</button>
           <button data-fane="quiz" onclick="visFane('quiz')">MC Quiz</button>
           <button data-fane="regnskap" onclick="visFane('regnskap')">Regnskap</button>
+          <button data-fane="oppgaver" onclick="visFane('oppgaver')">Oppgåver</button>
           <button data-fane="arsmote" onclick="visFane('arsmote')">Saker</button>
           <button data-fane="aarsmote" onclick="visFane('aarsmote')">Årsmøte</button>
           <button data-fane="klubbhus" onclick="visFane('klubbhus')">Klubbhuset<span id="korg-tal-fane"></span></button>
@@ -428,6 +432,7 @@
       if (f === "nyheiter") return visNyheiter();
       if (f === "gjestebok") return visGjestebok();
       if (f === "president") return visPresident();
+      if (f === "oppgaver") return visOppgaver();
       if (f === "arsmote") return visArsmote();
       if (f === "aarsmote") return visAarsmote();
       if (f === "bilete") return visBilete();
@@ -2249,6 +2254,115 @@
         les: p_comment_id => rpc("event_discussion_seen", { p_id: id, p_comment_id })
           .then(oppdaterDiskusjonsmerke),
       });
+    }
+
+    async function visOppgaver() {
+      const fane = document.getElementById("fane");
+      fane.innerHTML = '<p class="dempa">Lastar oppgåver …</p>';
+      try {
+        const { members, tasks } = await rpc("club_tasks_data");
+        if (aktivFane !== "oppgaver" || !fane.isConnected) return;
+        fane.innerHTML = `
+          <div class="kort">
+            <h2 style="margin-top:0">Oppgåver</h2>
+            <button type="button" data-ny-oppgave>＋ Ny oppgåve</button>
+            <form data-oppgave-skjema hidden style="margin-top:10px">
+              <label>Oppgåve <input name="title" required minlength="2" maxlength="120" placeholder="Til dømes: Pusse opp kjøkkenet"></label>
+              <label>Kva skal gjerast? <textarea name="description" rows="3" maxlength="3000"></textarea></label>
+              <fieldset class="oppgave-ansvarlege">
+                <legend>Ansvarlege</legend>
+                ${members.map(m => `<label><input type="checkbox" name="assignee" value="${esc(m.id)}"> ${esc(m.name)}</label>`).join("")}
+              </fieldset>
+              <div class="rad">
+                <button type="submit">Lagre oppgåva</button>
+                <button type="button" class="sekundar" data-avbryt-oppgave>Avbryt</button>
+              </div>
+              <p class="feil" role="status" data-oppgave-feil></p>
+            </form>
+            <p class="feil" role="status" data-status-feil></p>
+            ${tasks.map(t => `<article class="treff">
+              <div class="rad"><h3>${esc(t.title)}</h3>
+                ${t.done ? '<span class="merke">Ferdig</span>' : ""}
+                ${t.mine ? '<span class="merke">Mi oppgåve</span>' : ""}
+              </div>
+              ${t.description ? `<p style="white-space:pre-wrap; overflow-wrap:anywhere">${esc(t.description)}</p>` : ""}
+              <p class="smaa"><b>Ansvarlege:</b> ${t.assignees.map(m => esc(m.name)).join(", ") || "Ingen valde"}
+                ${t.creator ? " · Oppretta av " + esc(t.creator) : ""}</p>
+              <div class="rad">
+                <button type="button" class="sekundar liten" data-oppgave-diskusjon="${t.id}">Diskusjon</button>
+                ${t.can_edit ? `<button type="button" class="sekundar liten" data-rediger-oppgave="${t.id}">Rediger</button>` : ""}
+                ${t.can_finish ? `<button type="button" class="sekundar liten" data-ferdig-oppgave="${t.id}">${t.done ? "Opne att" : "Merk ferdig"}</button>` : ""}
+              </div>
+            </article>`).join("") || '<p class="dempa">Ingen oppgåver enno.</p>'}
+          </div>`;
+
+        const skjema = fane.querySelector("[data-oppgave-skjema]");
+        const ny = fane.querySelector("[data-ny-oppgave]");
+        const feil = skjema.querySelector("[data-oppgave-feil]");
+        let redigerId = null;
+        function opneSkjema(oppgave) {
+          skjema.reset();
+          redigerId = oppgave?.id ?? null;
+          skjema.elements.title.value = oppgave?.title ?? "";
+          skjema.elements.description.value = oppgave?.description ?? "";
+          const valde = new Set(oppgave?.assignees.map(m => m.id));
+          skjema.querySelectorAll('[name="assignee"]').forEach(felt => { felt.checked = valde.has(felt.value); });
+          feil.textContent = "";
+          skjema.hidden = false;
+          skjema.elements.title.focus();
+        }
+
+        ny.onclick = () => opneSkjema();
+        skjema.querySelector("[data-avbryt-oppgave]").onclick = () => {
+          skjema.hidden = true;
+          ny.focus();
+        };
+        skjema.onsubmit = async e => {
+          e.preventDefault();
+          const verdiar = new FormData(skjema);
+          e.submitter.disabled = true;
+          feil.textContent = "";
+          try {
+            await rpc("club_task_save", {
+              p_id: redigerId, p_title: verdiar.get("title"),
+              p_description: verdiar.get("description"), p_assignees: verdiar.getAll("assignee"),
+            });
+            if (aktivFane === "oppgaver") await visOppgaver();
+          } catch {
+            feil.textContent = "Klarte ikkje å lagre oppgåva. Prøv igjen.";
+          } finally {
+            e.submitter.disabled = false;
+          }
+        };
+        fane.querySelectorAll("[data-rediger-oppgave]").forEach(knapp => {
+          knapp.onclick = () => opneSkjema(tasks.find(t => String(t.id) === knapp.dataset.redigerOppgave));
+        });
+        fane.querySelectorAll("[data-ferdig-oppgave]").forEach(knapp => {
+          knapp.onclick = async () => {
+            const t = tasks.find(t => String(t.id) === knapp.dataset.ferdigOppgave);
+            knapp.disabled = true;
+            try {
+              await rpc("club_task_set_done", { p_id: t.id, p_done: !t.done });
+              if (aktivFane === "oppgaver") await visOppgaver();
+            } catch {
+              const status = fane.querySelector("[data-status-feil]");
+              if (status) status.textContent = "Klarte ikkje å endre status. Prøv igjen.";
+              knapp.disabled = false;
+            }
+          };
+        });
+        fane.querySelectorAll("[data-oppgave-diskusjon]").forEach(knapp => {
+          knapp.onclick = () => {
+            const p_id = Number(knapp.dataset.oppgaveDiskusjon);
+            opneDiskusjon({
+              hent: p_before => rpc("club_task_discussion", { p_id, p_before }),
+              send: p_body => rpc("club_task_comment_post", { p_id, p_body }),
+            });
+          };
+        });
+      } catch {
+        if (aktivFane === "oppgaver") fane.innerHTML = '<p class="feil">Klarte ikkje å laste oppgåvene. <button onclick="visOppgaver()">Prøv igjen</button></p>';
+      }
     }
 
     function opneSakDiskusjon(p_kind, p_id) {
