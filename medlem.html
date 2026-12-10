@@ -761,20 +761,30 @@
     // Android/Chrome: nettlesaren gir oss ein «installer»-hendings som vi viser som knapp.
     // iPhone: Safari har ingen slik knapp, så vi viser korleis ein legg sida på heimeskjermen.
     let installHending = null;
+    let nettoppInstallert = false;
     window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installHending = e; visAppBanner(); });
-    window.addEventListener("appinstalled", () => { installHending = null; visAppBanner(); });
+    window.addEventListener("appinstalled", () => {
+      installHending = null;
+      nettoppInstallert = true;
+      visAppBanner();
+    });
 
     function visAppBanner() {
       const el = document.getElementById("appbanner");
       if (!el) return;
       const bedt = new URLSearchParams(location.search).has("app");
-      // Berre innlogga, godkjende medlemmer blir oppmoda om å installere appen
-      if (!meg || meg.status !== "approved") { el.innerHTML = ""; return; }
+      const godkjend = meg?.status === "approved";
+      if (!godkjend && !bedt) { el.innerHTML = ""; return; }
+      if (nettoppInstallert) {
+        el.innerHTML = '<div class="kort">Appen er installert. Opne <b>Vikenes MC</b> frå heimskjermen.</div>';
+        return;
+      }
       if (erApp) {
+        if (!godkjend) { el.innerHTML = ""; return; }
         // Inne i appen: vis QR-kode så andre kan skanne og laste ned appen
         el.innerHTML = `<div class="kort" style="display:flex; gap:12px; align-items:center; padding:14px 16px">
           <img src="app-ikon.png" alt="" style="width:48px; height:48px; border-radius:12px">
-          <div style="flex:1"><b>Del appen</b><br><span class="dempa" style="font-size:14px">La andre skanne og laste ned appen</span></div>
+          <div style="flex:1"><b>Del appen</b><br><span class="dempa" style="font-size:14px">Skann for å opne installeringa</span></div>
           <button style="margin:0" onclick="visAppQR()">📲 QR-kode</button></div>`;
         return;
       }
@@ -783,10 +793,10 @@
           <img src="app-ikon.png" alt="" style="width:48px; height:48px; border-radius:12px">
           <div style="flex:1"><b>Vikenes MC-appen</b><br><span class="dempa" style="font-size:14px">Legg medlemssida på heimeskjermen</span></div>
           <div class="rad" style="gap:6px">
-            <button class="sekundar" style="margin:0" onclick="visAppQR()">QR-kode</button>
-            <button style="margin:0" onclick="installerApp()">📲 Installer</button>
+            ${godkjend ? '<button class="sekundar" style="margin:0" onclick="visAppQR()">QR-kode</button>' : ""}
+            <button style="margin:0" onclick="installerApp()">📲 Installer appen</button>
           </div></div>`;
-      } else if (!/Mobi|Android|iPhone|iPad/.test(navigator.userAgent)) {
+      } else if (!bedt && !/Mobi|Android|iPhone|iPad/.test(navigator.userAgent)) {
         // PC utan installer-knapp: tilby QR-kode så appen kan lastast ned på mobilen
         el.innerHTML = `<div class="kort" style="display:flex; gap:12px; align-items:center; padding:14px 16px">
           <img src="app-ikon.png" alt="" style="width:48px; height:48px; border-radius:12px">
@@ -802,8 +812,11 @@
           </ol></div>`;
       } else if (bedt) {
         el.innerHTML = `<div class="kort" style="padding:14px 16px; font-size:15px">
-          <b>📲 Installer appen:</b> trykk på menyen <b>⋮</b> øvst i Chrome og vel <b>«Installer app»</b>
-          eller <b>«Legg til på startsida»</b>.</div>`;
+          <b>📲 Installer Vikenes MC-appen</b>
+          <ol style="margin:8px 0 0; padding-left:20px">
+            <li>Opne denne sida i <b>Chrome</b></li>
+            <li>Trykk på menyen <b>⋮</b> og vel <b>«Installer app»</b> eller <b>«Legg til på startskjermen»</b></li>
+          </ol></div>`;
       } else {
         // Mobil utan installer-hending: knapp som viser korleis ein lastar ned appen
         el.innerHTML = `<div class="kort" style="display:flex; gap:12px; align-items:center; padding:14px 16px">
@@ -840,7 +853,7 @@
       bak.className = "modal-bak";
       bak.innerHTML = `<div class="modal">
         <h2 style="margin-top:0">Appen på mobilen</h2>
-        <p class="dempa" style="margin:0">Skann med mobilkameraet, logg inn og trykk «Installer»</p>
+        <p class="dempa" style="margin:0">Skann med mobilkameraet og følg stega for å installere. Du kan logge inn frå appen etterpå.</p>
         <div class="qr-boks" id="app-qr"></div>
         <button class="stor" onclick="this.closest('.modal-bak').remove()">Lukk</button>
       </div>`;
