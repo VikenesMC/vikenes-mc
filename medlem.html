@@ -1016,8 +1016,8 @@
             </label>
             <button type="submit" class="liten" style="margin-top:8px">Lagre ny e-post</button>
           </form>
-          <button type="button" class="sekundar liten" style="margin-top:8px" onclick="lagInnloggingslenkje(this, '${m.id}')">Lag passordlenkje</button>
-          <p role="status" data-innlogging-status></p>
+          <button type="button" class="sekundar liten" style="margin-top:8px" onclick="lagPassordQR(this, '${m.id}')">Lag QR-kode for nytt passord</button>
+          <div data-innlogging-status aria-live="polite"></div>
         </details>` : ""}
         ${knappar}
       </div>`;
@@ -1051,7 +1051,7 @@
       }
     }
 
-    async function lagInnloggingslenkje(knapp, medlem) {
+    async function lagPassordQR(knapp, medlem) {
       const status = knapp.closest("[data-medlemsinnlogging]").querySelector("[data-innlogging-status]");
       knapp.disabled = true;
       status.textContent = "";
@@ -1059,21 +1059,24 @@
         const { token_hash } = await innloggingAdmin({ action: "recovery", member_id: medlem });
         const lenkje = new URL("nytt-passord.html", BASE_URL);
         lenkje.hash = new URLSearchParams({ token: token_hash });
-        const felt = document.createElement("input");
-        felt.readOnly = true;
-        felt.setAttribute("aria-label", "Passordlenkje");
-        felt.value = lenkje.href;
-        const kopier = document.createElement("button");
-        kopier.type = "button";
-        kopier.className = "sekundar liten";
-        kopier.textContent = "Kopier lenkja";
-        kopier.onclick = async () => {
-          try { await navigator.clipboard.writeText(felt.value); kopier.textContent = "Kopiert"; }
-          catch { felt.focus(); felt.select(); }
+        const qr = document.createElement("div");
+        qr.className = "qr-boks";
+        qr.setAttribute("role", "img");
+        qr.setAttribute("aria-label", "Eingongs-QR-kode for nytt passord");
+        new QRCode(qr, { text: lenkje.href, width: 220, height: 220, correctLevel: QRCode.CorrectLevel.M });
+        const tekst = document.createElement("p");
+        tekst.textContent = "Be medlemmen skanne koden med mobilkameraet. Koden kan brukast éin gong.";
+        const skjul = document.createElement("button");
+        skjul.type = "button";
+        skjul.className = "sekundar liten";
+        skjul.textContent = "Skjul QR-koden";
+        skjul.onclick = () => {
+          status.replaceChildren();
+          knapp.focus();
         };
-        status.append("Send lenkja privat til medlemmen.", felt, kopier);
+        status.append(tekst, qr, document.createElement("br"), skjul);
       } catch {
-        status.textContent = "Klarte ikkje å lage passordlenkja. Prøv igjen.";
+        status.textContent = "Klarte ikkje å lage QR-koden. Prøv igjen.";
       } finally {
         knapp.disabled = false;
       }
