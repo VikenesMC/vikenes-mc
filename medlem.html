@@ -167,6 +167,7 @@
     .patch-sider { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 420px; margin: 2px 0 4px; }
     .patch-sider ul { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
     .patch-sider fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
+    .deloppgaver { margin-top: 10px; padding-left: 10px; }
     .oppgave-ansvarlege { margin: 10px 0; padding: 8px 10px; border: 1px solid #444; border-radius: 8px; }
     .oppgave-ansvarlege label { display: inline-flex; align-items: center; gap: 6px; margin: 4px 12px 4px 0; }
     .oppgave-ansvarlege input { width: 18px; height: 18px; margin: 0; accent-color: var(--oransje); }
@@ -2262,11 +2263,37 @@
       try {
         const { members, tasks } = await rpc("club_tasks_data");
         if (aktivFane !== "oppgaver" || !fane.isConnected) return;
+        const barn = new Map();
+        for (const t of tasks) {
+          if (t.parent_id == null) continue;
+          if (!barn.has(t.parent_id)) barn.set(t.parent_id, []);
+          barn.get(t.parent_id).push(t);
+        }
+        const oppgavekort = t => `<article class="treff">
+              <div class="rad"><h3>${esc(t.title)}</h3>
+                ${t.done ? '<span class="merke">Ferdig</span>' : ""}
+                ${t.mine ? '<span class="merke">Mi oppgåve</span>' : ""}
+              </div>
+              ${t.description ? `<p style="white-space:pre-wrap; overflow-wrap:anywhere">${esc(t.description)}</p>` : ""}
+              <p class="smaa"><b>Ansvarlege:</b> ${t.assignees.map(m => esc(m.name)).join(", ") || "Ingen valde"}
+                ${t.creator ? " · Oppretta av " + esc(t.creator) : ""}</p>
+              <div class="rad">
+                <button type="button" class="sekundar liten" data-oppgave-diskusjon="${t.id}">Diskusjon</button>
+                ${t.can_edit ? `<button type="button" class="sekundar liten" data-rediger-oppgave="${t.id}">Rediger</button>` : ""}
+                ${t.can_finish ? `<button type="button" class="sekundar liten" data-ferdig-oppgave="${t.id}">${t.done ? "Opne att" : "Merk ferdig"}</button>` : ""}
+                ${t.parent_id == null ? `<button type="button" class="sekundar liten" data-deloppgave="${t.id}">Legg til deloppgåve</button>` : ""}
+              </div>
+              ${barn.get(t.id)?.length ? `<div class="deloppgaver">
+                <div class="smaa"><b>Deloppgåver</b></div>
+                ${barn.get(t.id).map(oppgavekort).join("")}
+              </div>` : ""}
+            </article>`;
         fane.innerHTML = `
           <div class="kort">
             <h2 style="margin-top:0">Oppgåver</h2>
             <button type="button" data-ny-oppgave>＋ Ny oppgåve</button>
             <form data-oppgave-skjema hidden style="margin-top:10px">
+              <h3 data-oppgave-tittel></h3>
               <label>Oppgåve <input name="title" required minlength="2" maxlength="120" placeholder="Til dømes: Pusse opp kjøkkenet"></label>
               <label>Kva skal gjerast? <textarea name="description" rows="3" maxlength="3000"></textarea></label>
               <fieldset class="oppgave-ansvarlege">
@@ -2280,29 +2307,20 @@
               <p class="feil" role="status" data-oppgave-feil></p>
             </form>
             <p class="feil" role="status" data-status-feil></p>
-            ${tasks.map(t => `<article class="treff">
-              <div class="rad"><h3>${esc(t.title)}</h3>
-                ${t.done ? '<span class="merke">Ferdig</span>' : ""}
-                ${t.mine ? '<span class="merke">Mi oppgåve</span>' : ""}
-              </div>
-              ${t.description ? `<p style="white-space:pre-wrap; overflow-wrap:anywhere">${esc(t.description)}</p>` : ""}
-              <p class="smaa"><b>Ansvarlege:</b> ${t.assignees.map(m => esc(m.name)).join(", ") || "Ingen valde"}
-                ${t.creator ? " · Oppretta av " + esc(t.creator) : ""}</p>
-              <div class="rad">
-                <button type="button" class="sekundar liten" data-oppgave-diskusjon="${t.id}">Diskusjon</button>
-                ${t.can_edit ? `<button type="button" class="sekundar liten" data-rediger-oppgave="${t.id}">Rediger</button>` : ""}
-                ${t.can_finish ? `<button type="button" class="sekundar liten" data-ferdig-oppgave="${t.id}">${t.done ? "Opne att" : "Merk ferdig"}</button>` : ""}
-              </div>
-            </article>`).join("") || '<p class="dempa">Ingen oppgåver enno.</p>'}
+            ${tasks.filter(t => t.parent_id == null).map(oppgavekort).join("") || '<p class="dempa">Ingen oppgåver enno.</p>'}
           </div>`;
 
         const skjema = fane.querySelector("[data-oppgave-skjema]");
         const ny = fane.querySelector("[data-ny-oppgave]");
         const feil = skjema.querySelector("[data-oppgave-feil]");
         let redigerId = null;
-        function opneSkjema(oppgave) {
+        let hovudId = null;
+        function opneSkjema(oppgave, hovud) {
           skjema.reset();
           redigerId = oppgave?.id ?? null;
+          hovudId = hovud?.id ?? null;
+          skjema.querySelector("[data-oppgave-tittel]").textContent = hovud
+            ? "Deloppgåve til " + hovud.title : oppgave ? "Rediger oppgåva" : "Ny oppgåve";
           skjema.elements.title.value = oppgave?.title ?? "";
           skjema.elements.description.value = oppgave?.description ?? "";
           const valde = new Set(oppgave?.assignees.map(m => m.id));
@@ -2323,8 +2341,8 @@
           e.submitter.disabled = true;
           feil.textContent = "";
           try {
-            await rpc("club_task_save", {
-              p_id: redigerId, p_title: verdiar.get("title"),
+            await rpc(hovudId === null ? "club_task_save" : "club_subtask_create", {
+              ...(hovudId === null ? { p_id: redigerId } : { p_parent: hovudId }), p_title: verdiar.get("title"),
               p_description: verdiar.get("description"), p_assignees: verdiar.getAll("assignee"),
             });
             if (aktivFane === "oppgaver") await visOppgaver();
@@ -2334,6 +2352,9 @@
             e.submitter.disabled = false;
           }
         };
+        fane.querySelectorAll("[data-deloppgave]").forEach(knapp => {
+          knapp.onclick = () => opneSkjema(null, tasks.find(t => String(t.id) === knapp.dataset.deloppgave));
+        });
         fane.querySelectorAll("[data-rediger-oppgave]").forEach(knapp => {
           knapp.onclick = () => opneSkjema(tasks.find(t => String(t.id) === knapp.dataset.redigerOppgave));
         });
@@ -2354,7 +2375,9 @@
         fane.querySelectorAll("[data-oppgave-diskusjon]").forEach(knapp => {
           knapp.onclick = () => {
             const p_id = Number(knapp.dataset.oppgaveDiskusjon);
+            const hovud = tasks.find(t => t.id === p_id && t.parent_id == null);
             opneDiskusjon({
+              leggTilDeloppgave: hovud ? () => opneSkjema(null, hovud) : null,
               hent: p_before => rpc("club_task_discussion", { p_id, p_before }),
               send: p_body => rpc("club_task_comment_post", { p_id, p_body }),
             });
@@ -2382,6 +2405,7 @@
           <h2 id="diskusjon-tittel">Diskusjon</h2>
           <button type="button" class="sekundar liten" data-lukk>Lukk</button>
         </div>
+        ${traad.leggTilDeloppgave ? '<button type="button" class="sekundar liten" data-deloppgave-fra-traad>Legg til deloppgåve</button>' : ""}
         <p role="status" class="smaa" data-status>Lastar diskusjonen …</p>
         <button type="button" class="sekundar liten" data-eldre hidden>Vis eldre innlegg</button>
         <div data-innlegg></div>
@@ -2431,6 +2455,12 @@
 
       eldre.onclick = () => last(true);
       dialog.querySelector("[data-lukk]").onclick = () => dialog.close();
+      if (traad.leggTilDeloppgave) {
+        dialog.querySelector("[data-deloppgave-fra-traad]").onclick = () => {
+          dialog.close();
+          traad.leggTilDeloppgave();
+        };
+      }
       dialog.addEventListener("close", () => dialog.remove(), { once: true });
       dialog.querySelector("form").onsubmit = async e => {
         e.preventDefault();
