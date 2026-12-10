@@ -541,6 +541,7 @@
       }
       if (chat !== denneChatten || !logg.isConnected) return;
       if (chat.siste && !document.hidden) rpc("chat_mark_read", { p_id: chat.siste }).catch(() => {});
+      oppdaterTreffkort(logg);
       if (chat.forste) {
         try {
           const status = await rpc("chat_message_states", { p_from: chat.forste });
@@ -2468,9 +2469,31 @@
       visKalender();
     }
 
+    let treffSvarVersjon = 0;
+
+    async function oppdaterTreffkort(logg) {
+      const ids = [...new Set([...logg.querySelectorAll(".treffkort[data-treff]")].map(k => Number(k.dataset.treff)))];
+      if (!ids.length) return;
+      const versjon = treffSvarVersjon;
+      try {
+        const treff = await rpc("chat_event_cards", { p_ids: ids });
+        if (!logg.isConnected || versjon !== treffSvarVersjon) return;
+        for (const e of treff) {
+          for (const kort of logg.querySelectorAll(`.treffkort[data-treff="${e.id}"]`)) {
+            if (kort.dataset.svar !== treffSvarSignatur(e)) kort.outerHTML = treffkortHtml(e);
+          }
+        }
+      } catch { /* Prøv igjen ved neste chatoppdatering. */ }
+    }
+
+    function treffSvarSignatur(e) {
+      return JSON.stringify([e.ja, e.nei.length, e.mitt]);
+    }
+
     async function svarTreff(id, svar, kjelde) {
       let e;
       try { e = await rpc("event_answer", { p_id: id, p_svar: svar }); } catch (err) { return alert(err.message); }
+      treffSvarVersjon++;
       if (kjelde === "kal") return visKalender();
       // I chatten: oppdater alle treffkort for dette treffet
       document.querySelectorAll(`.treffkort[data-treff="${id}"]`).forEach(k => k.outerHTML = treffkortHtml(e));
@@ -2486,9 +2509,10 @@
     }
 
     function treffkortHtml(e) {
-      return `<div class="treffkort" data-treff="${e.id}">
+      return `<div class="treffkort" data-treff="${e.id}" data-svar="${esc(treffSvarSignatur(e))}">
         <b>${esc(e.title)}</b><br><span class="dempa">${treffDato(e)}${e.place ? " · " + esc(e.place) : ""}</span>
         ${svarKnappar(e, "chat")}
+        ${e.ja.length ? `<div class="smaa" style="margin-top:4px"><b>Kjem:</b> ${e.ja.map(esc).join(", ")}</div>` : ""}
       </div>`;
     }
 

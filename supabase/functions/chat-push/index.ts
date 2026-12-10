@@ -50,7 +50,7 @@ Deno.serve(async (req) => {
     const inn = await req.json().catch(() => ({}));
 
     // Torsdagskafé frå timeplanen (pg_cron) – ingen innlogga brukar, men hemmeleg nøkkel
-    const fraTimeplan = inn.action === "kafe" && !!cfg!.cron_secret &&
+    const fraTimeplan = (inn.action === "kafe" || inn.action === "kafe_ja") && !!cfg!.cron_secret &&
       req.headers.get("x-kafe-secret") === cfg!.cron_secret;
 
     // Elles: kven spør? Må vere ein godkjend medlem.
@@ -65,13 +65,27 @@ Deno.serve(async (req) => {
       if (!meg || meg.status !== "approved") return svar({ error: "not_member" }, 403);
     }
 
+    if (inn.action === "kafe_ja" && !fraTimeplan) return svar({ error: "not_allowed" }, 403);
     if (inn.action === "key") return svar({ publicKey: cfg!.public_key });
 
     // Finn kven som skal få varsel
     let mottakarar: { endpoint: string; p256dh: string; auth: string; member_id: string }[] = [];
     let innhald: Record<string, string>;
 
-    if (fraTimeplan) {
+    if (fraTimeplan && inn.action === "kafe_ja") {
+      const { data: namn, error } = await db.rpc("kafe_attendee_for_notice", {
+        p_event: inn.event_id, p_member: inn.member_id,
+      });
+      if (error) throw error;
+      if (!namn) return svar({ sendt: 0 });
+      const { data: godkjende } = await db.from("members").select("id").eq("status", "approved");
+      const ok = new Set((godkjende ?? []).map((m) => m.id));
+      const { data } = await db.from("push_subscriptions")
+        .select("endpoint, p256dh, auth, member_id").neq("member_id", inn.member_id);
+      mottakarar = (data ?? []).filter((s) => ok.has(s.member_id));
+      innhald = { title: "☕ Torsdagskafé", body: `${namn} kjem i kveld`,
+                  url: "medlem.html", tag: `kafe-ja-${inn.event_id}-${inn.member_id}` };
+    } else if (fraTimeplan) {
       // ☕ Torsdagskafé: varsel til alle godkjende medlemmer (også Prospect/Hangaround)
       const { data: m } = await db.from("chat_messages").select("id, system, created_at").eq("id", Number(inn.message_id)).maybeSingle();
       if (!m || !m.system) return svar({ error: "not_found" }, 404);
