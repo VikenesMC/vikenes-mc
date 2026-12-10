@@ -220,7 +220,7 @@
         return vis(`<div class="kort"><p class="feil">Noko gjekk gale: ${esc(e.message)}</p>
           <button onclick="start()">Prøv igjen</button></div>`);
       }
-      if (!meg) return visFullfor();
+      if (!meg) return visFullfor(data.session.user.email);
       if (meg.status === "pending") return visVentar();
       if (meg.status === "removed") return visFjerna();
       if (!roller.length) roller = await rpc("member_roles");
@@ -318,11 +318,12 @@
     }
 
     // Innlogga, men ikkje i registeret (t.d. registreringa vart avbroten)
-    function visFullfor() {
+    function visFullfor(epost) {
       if (!invitasjon) {
-        return vis(`<div class="kort"><h2 style="margin-top:0">Berre for medlemmer i Vikenes MC</h2>
-          <p>Denne kontoen er ikkje i medlemsregisteret. Nye medlemmer blir lagde til via QR-kode frå President.</p>
-          <button class="sekundar" onclick="loggUt()">Logg ut</button></div>`);
+        return vis(`<div class="kort"><h2 style="margin-top:0">Denne kontoen har ingen medlemsprofil</h2>
+          ${epost ? `<p>Du er logga inn som <b>${esc(epost)}</b>.</p>` : ""}
+          <p>Er du allereie medlem? Bruk e-postadressa som står på medlemskortet ditt. President kan sjekke adressa og lage ein QR-kode om du treng nytt passord.</p>
+          <button type="button" onclick="loggUt()">Byt konto</button></div>`);
       }
       vis(`
         <div class="kort">
